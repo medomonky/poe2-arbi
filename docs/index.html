@@ -8,6 +8,15 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    // Test version (served from /test/): own name, icon and label so it can't be mistaken for the live app.
+    if (location.pathname.includes("/test/")) {
+      document.documentElement.classList.add("is-test");
+      document.title = "TEST · PoE 2 Currency Arbitrage";
+      document.querySelector('link[rel="manifest"]').href = "manifest.test.json";
+      document.querySelector('link[rel="icon"]').href = "icon.test.svg";
+    }
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +24,7 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <div>
-          <h1>PoE 2 Arb</h1>
+          <h1>PoE 2 Arb <span class="test-tag">TEST</span></h1>
           <div class="subline">
             <span id="league-name">Conquerors of Wraeclast</span>
             <span class="sep">·</span>
@@ -38,11 +47,37 @@
   <main class="container">
     <!-- TAB 1: OPPORTUNITIES -->
     <section id="tab-opportunities" class="tab-panel active">
-      <div class="mode-pills mode-pills-4" role="tablist">
-        <button class="mode-pill active" data-mode="short_term">Short-Term</button>
-        <button class="mode-pill" data-mode="passive">Passive 4h</button>
-        <button class="mode-pill" data-mode="overnight">Overnight</button>
-        <button class="mode-pill" data-mode="loops">Loops 3× </button>
+      <div class="mode-groups">
+        <div class="mode-group">
+          <div class="mode-group-title">Back &amp; forth</div>
+          <div class="mode-pills">
+            <button class="mode-pill active" data-mode="short_term">
+              <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>
+              <span class="mode-name">Short-Term</span>
+              <span class="mode-tag">Quick flips</span>
+            </button>
+            <button class="mode-pill" data-mode="passive">
+              <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M11 3l3 3-3 3M14 14H3M6 11l-3 3 3 3"/><circle cx="18" cy="17" r="4.5"/><path d="M18 14.8V17l1.6 1"/></svg>
+              <span class="mode-name">Passive</span>
+              <span class="mode-tag">4h orders</span>
+            </button>
+          </div>
+        </div>
+        <div class="mode-group mode-group-other">
+          <div class="mode-group-title">Other plays</div>
+          <div class="mode-pills">
+            <button class="mode-pill" data-mode="overnight">
+              <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18" stroke-dasharray="3 3"/><path d="M12 9v11M7.5 15.5L12 20l4.5-4.5"/></svg>
+              <span class="mode-name">Overnight</span>
+              <span class="mode-tag">Lowball</span>
+            </button>
+            <button class="mode-pill" data-mode="loops">
+              <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.6"/><circle cx="5" cy="18" r="2.6"/><circle cx="19" cy="18" r="2.6"/><path d="M14 8l3.2 6.4M15.6 18H8.6M6.8 14.6L10 8"/></svg>
+              <span class="mode-name">Loops</span>
+              <span class="mode-tag">3 items</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div id="mode-explainer" class="info-banner"></div>
@@ -124,15 +159,16 @@
           </div>
 
           <div id="calc-ref-bar" class="ref-bar">Reference 24h VWAP: —</div>
+          <div id="calc-game-hint" class="game-hint"></div>
 
           <!-- Decimal inputs -->
           <div id="two-way-decimal" class="input-grid hidden">
             <label>
-              <span id="lbl-bid">Buy Bid (Ange's highest buyer)</span>
+              <span id="lbl-bid">Competing Trades, top row (your buy price)</span>
               <input type="number" id="calc-bid" step="any" min="0" inputmode="decimal" placeholder="e.g. 20.2" />
             </label>
             <label id="wrap-ask">
-              <span id="lbl-ask">Sell Ask (Ange's lowest seller)</span>
+              <span id="lbl-ask">Available Trades, top row (your sell price)</span>
               <input type="number" id="calc-ask" step="any" min="0" inputmode="decimal" placeholder="e.g. 21.4" />
             </label>
           </div>
@@ -141,28 +177,28 @@
           <div id="two-way-ratio" class="ratio-stack">
             <div class="ratio-box">
               <div class="ratio-head">
-                <span id="lbl-ratio-bid">Buy Bid (Ange's highest buyer)</span>
+                <span id="lbl-ratio-bid">Competing Trades, top row (your buy price)</span>
                 <small id="sub-ratio-bid" class="ratio-sub">—</small>
               </div>
               <div class="ratio-pair">
-                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
-                <span class="ratio-colon">:</span>
                 <input type="number" id="calc-bid-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
                 <span class="ratio-unit" id="ru-bid-b">Div</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
               </div>
             </div>
             <div class="ratio-box">
               <div class="ratio-head">
-                <span id="lbl-ratio-ask">Sell Ask (Ange's lowest seller)</span>
+                <span id="lbl-ratio-ask">Available Trades, top row (your sell price)</span>
                 <small id="sub-ratio-ask" class="ratio-sub">—</small>
               </div>
               <div class="ratio-pair">
-                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
-                <span class="ratio-colon">:</span>
                 <input type="number" id="calc-ask-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
                 <span class="ratio-unit" id="ru-ask-b">Div</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
               </div>
             </div>
           </div>
@@ -193,7 +229,7 @@
               </select>
             </label>
             <label>
-              <span>Est. Hit Rate (<strong id="lbl-hit-rate">20%</strong>)</span>
+              <span>Hit Rate Used (<strong id="lbl-hit-rate">20%</strong>)</span>
               <input type="range" id="calc-hit-rate" min="5" max="80" step="5" value="20" />
             </label>
           </div>
@@ -326,10 +362,15 @@
             <option value="divine">Divine Orb</option>
           </select>
         </label>
+        <label class="check-field">
+          <input type="checkbox" id="set-overnight-gold" />
+          <span>Show gold cost blocks on Overnight cards</span>
+        </label>
         <div class="modal-note">
           Settings and custom Gold fees are stored privately on your device in <code>localStorage</code>.
           Data refreshes automatically shortly after each UTC hour via GitHub Actions from GGG's public PoE 2 Currency Exchange feed.
         </div>
+        <a id="link-other-version" class="version-link" href="test/">Open test version →</a>
         <button type="button" id="btn-save-settings" class="btn-primary full-width">Save Settings</button>
       </div>
     </div>
@@ -352,6 +393,7 @@
     </button>
   </nav>
 
+  <script src="history.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

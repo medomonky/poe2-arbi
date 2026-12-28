@@ -1,9 +1,16 @@
 (() => {
   "use strict";
 
-  const STORAGE_SETTINGS = "poe2arb_settings_v1";
-  const STORAGE_TRADES = "poe2arb_trades_v1";
-  const STORAGE_FEES = "poe2arb_custom_fees_v1";
+  // The test version is served from <site>/test/. It shares the live site's origin, so it
+  // needs its own storage keys, and it reads the live site's hourly market data.
+  const IS_TEST = location.pathname.includes("/test/");
+  const STORAGE_PREFIX = IS_TEST ? "poe2arb_test_" : "poe2arb_";
+  const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
+  const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
+
+  const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
+  const STORAGE_TRADES = `${STORAGE_PREFIX}trades_v1`;
+  const STORAGE_FEES = `${STORAGE_PREFIX}custom_fees_v1`;
 
   const DEFAULT_SETTINGS = {
     goldBudget: 300000,
@@ -17,6 +24,7 @@
     loopSimultaneous: false,
     hideHeavyQueues: false,
     rateStyle: "ratio", // ratio | decimal
+    showOvernightGold: false, // the two gold blocks on Overnight cards
   };
 
   let marketData = null;
@@ -24,6 +32,9 @@
   let pairLookup = new Map();
   let currentMode = "short_term"; // short_term | passive | overnight | loops
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
+  let priceHistory = null; // 7 days of hourly prices, loaded when the Overnight calculator opens
+  let historyStatus = "idle"; // idle | loading | ready | error
+  let hitRateManual = false; // true once the user drags the hit rate slider
   let loopExec = "sequential"; // sequential | simultaneous
 
   // Live 3-leg calculator state: each leg i converts c[i] -> c[(i+1)%3]
@@ -184,7 +195,7 @@
     ageEl.textContent = "Loading…";
     try {
       const qs = forceBust ? `?t=${Date.now()}` : "";
-      const resp = await fetch(`./data/opportunities.json${qs}`);
+      const resp = await fetch(`${DATA_URL}${qs}`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       marketData = await resp.json();
 
@@ -199,6 +210,7 @@
       }
 
       updateHeader();
+      if (calcMode === "overnight") loadPriceHistory();
       populateCalculatorSelects();
       renderOpportunities();
       recalcLive();
@@ -450,6 +462,9 @@
               ${qTag}
             </div>
             <div class="leg-depth-sub">
+              Items: ${fmtNum(leg.vol_give, 0)} ${esc(leg.from_short)}/h traded
+            </div>
+            <div class="leg-depth-sub">
               Book: ${fmtNum(leg.stock_give, 0)} ${esc(leg.from_short)} (~${fmtNum(leg.stock_give_div, 0)} Div) selling vs ${fmtNum(leg.stock_want, 0)} ${esc(leg.to_short)} (~${fmtNum(leg.stock_want_div, 0)} Div) buying
             </div>
           </div>`;
@@ -513,6 +528,17 @@
       </article>`;
   }
 
+  // Median items traded per hour over the last 24h. Divine is skipped: "Vol" already shows it.
+  function renderItemVolume(item) {
+    const parts = [
+      [item.base, item.hourly_vol_base],
+      [item.quote, item.hourly_vol_quote],
+    ]
+      .filter(([c, n]) => c.slug !== "divine" && n != null)
+      .map(([c, n]) => `<strong>${fmtNum(n, 0)} ${esc(c.short)}/h</strong>`);
+    return parts.length ? `<div class="item-vol">Items: ${parts.join(" ↔ ")}</div>` : "";
+  }
+
   function renderCard(item, idx) {
     const gm = computeCardGoldMetrics(item);
     if (item.mode === "loops") {
@@ -540,7 +566,10 @@
 
     const sparkHtml = `
       <div class="spark-row">
-        <span>Vol: <strong>${fmtNum(item.hourly_vol_div, 0)} Div/h</strong> (${item.hours_active_24h}/24h active)</span>
+        <div>
+          <div>Vol: <strong>${fmtNum(item.hourly_vol_div, 0)} Div/h</strong> (${item.hours_active_24h}/24h active)</div>
+          ${renderItemVolume(item)}
+        </div>
         ${renderSparkline(item.sparkline)}
       </div>`;
 
@@ -614,6 +643,18 @@
     }
 
     // OVERNIGHT MODE
+    const goldBlocks = settings.showOvernightGold
+      ? `
+          <div class="metric">
+            <span class="metric-lbl">Gold Risked If Cancelled</span>
+            <span class="metric-val ${gm.goldRisked <= 3000 ? "pos" : "warn"}">${fmtGold(gm.goldRisked, gm.riskVer)}</span>
+          </div>
+          <div class="metric">
+            <span class="metric-lbl">Eff. Gold / Fill (total)</span>
+            <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
+          </div>
+`
+      : "";
     const orderStr = item.is_trade_up
       ? `<strong>I Want:</strong> ${item.order_base_qty} ${esc(item.base.short)} · <strong>I Have:</strong> ${item.order_quote_qty} ${esc(item.quote.short)}`
       : `<strong>I Want:</strong> ${item.order_quote_qty} ${esc(item.quote.short)} · <strong>I Have:</strong> ${item.order_base_qty} ${esc(item.base.short)}`;
@@ -633,21 +674,14 @@
         </div>
         <div class="metrics">
           <div class="metric">
-            <span class="metric-lbl">Overnight Hit History (8h)</span>
-            <span class="metric-val">${item.hits} / ${item.total_windows} nights <small>(LB ${item.wilson_lb_pct}%)</small></span>
+            <span class="metric-lbl">Price Hits (8h blocks, 7 days)</span>
+            <span class="metric-val">${item.hits} / ${item.total_windows} blocks <small>(LB ${item.wilson_lb_pct}%)</small></span>
           </div>
           <div class="metric">
             <span class="metric-lbl">Upside If Filled</span>
             <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.upside_div)}</span>
           </div>
-          <div class="metric">
-            <span class="metric-lbl">Gold Risked If Cancelled</span>
-            <span class="metric-val ${gm.goldRisked <= 3000 ? "pos" : "warn"}">${fmtGold(gm.goldRisked, gm.riskVer)}</span>
-          </div>
-          <div class="metric">
-            <span class="metric-lbl">Eff. Gold / Fill (total)</span>
-            <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
-          </div>
+          ${goldBlocks}
         </div>
         ${sparkHtml}
         <div class="card-actions">
@@ -778,6 +812,8 @@
     document.getElementById("ru-bid-b").textContent = baseC.short;
     document.getElementById("ru-ask-q").textContent = quoteC.short;
     document.getElementById("ru-ask-b").textContent = baseC.short;
+    document.getElementById("calc-game-hint").innerHTML =
+      `In game, set <strong>Buying = ${esc(baseC.name)}</strong> and <strong>Selling = ${esc(quoteC.name)}</strong>. Both ratios are then on that one screen.`;
 
     const bf = getEffectiveFee(baseId);
     const qf = getEffectiveFee(quoteId);
@@ -791,11 +827,16 @@
     if (refRate) {
       refEl.innerHTML = `24h Reference: <strong>1 ${esc(baseC.short)} ≈ ${fmtNum(refRate, 4)} ${esc(quoteC.short)}</strong>`;
       if (overwriteBidAsk || !document.getElementById("calc-bid").value) {
-        const spread = calcMode === "overnight" ? 0.12 : 0.03;
-        setTwoWayRates(fmtInputRate(refRate * (1 - spread)), 1, fmtInputRate(refRate * (1 + spread)), 1);
+        hitRateManual = false;
+        if (calcMode === "overnight") {
+          const isDip = document.getElementById("calc-ov-dir").value === "buy_dip";
+          setTwoWayRates(fmtInputRate(refRate * (isDip ? 0.88 : 1.12)), 1, fmtInputRate(refRate), 1);
+        } else {
+          setTwoWayRates(fmtInputRate(refRate * 0.97), 1, fmtInputRate(refRate * 1.03), 1);
+        }
       }
     } else {
-      refEl.textContent = "No 24h reference rate — enter live in-game Bid and Ask below.";
+      refEl.textContent = "No 24h reference rate — enter the live in-game ratios below.";
     }
     recalcLive();
   }
@@ -825,9 +866,8 @@
       document.getElementById("calc-ov-dir").value = item.direction;
       document.getElementById("calc-qty").value = item.order_base_qty;
       setTwoWayRates(item.order_quote_qty, item.order_base_qty, item.normal_quote_qty, item.order_base_qty);
-      const hr = Math.max(5, Math.min(80, Math.round(item.wilson_lb_pct / 5) * 5 || 15));
-      document.getElementById("calc-hit-rate").value = hr;
-      document.getElementById("lbl-hit-rate").textContent = `${hr}%`;
+      hitRateManual = false;
+      setHitRate(item.wilson_lb_pct);
     } else if (item.mode === "passive") {
       setCalcMode("roundtrip");
       document.getElementById("calc-qty").value = item.buy_qty_base;
@@ -851,16 +891,95 @@
     document.getElementById("calc-two-way").classList.toggle("hidden", isLoop);
     document.getElementById("calc-loop").classList.toggle("hidden", !isLoop);
     document.getElementById("wrap-hit-rate").classList.toggle("hidden", !isOv);
+    document.getElementById("calc-game-hint").classList.toggle("hidden", isOv);
 
-    const bidLabel = isOv ? "Limit Order Price (your overnight target)" : "Buy Bid (Ange's highest buyer)";
-    const askLabel = isOv ? "Expected Exit Price (normal market rate)" : "Sell Ask (Ange's lowest seller)";
+    const bidLabel = isOv ? "Limit Order Price (your overnight target)" : "Competing Trades, top row (your buy price)";
+    const askLabel = isOv ? "Expected Exit Price (normal market rate)" : "Available Trades, top row (your sell price)";
     document.getElementById("lbl-bid").textContent = bidLabel;
     document.getElementById("lbl-ask").textContent = askLabel;
     document.getElementById("lbl-ratio-bid").textContent = bidLabel;
     document.getElementById("lbl-ratio-ask").textContent = askLabel;
 
+    if (isOv) loadPriceHistory();
     if (isLoop) recalcLoop();
     else recalcLive();
+  }
+
+  async function loadPriceHistory() {
+    const wanted = marketData?.latest_hour_ts;
+    if (!wanted || historyStatus === "loading") return;
+    if (priceHistory && priceHistory.latest_hour_ts >= wanted) return;
+    historyStatus = "loading";
+    try {
+      const resp = await fetch(`${HISTORY_URL}?v=${wanted}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      priceHistory = await resp.json();
+      historyStatus = "ready";
+    } catch {
+      historyStatus = priceHistory ? "ready" : "error";
+    }
+    recalcLive();
+  }
+
+  function setHitRate(pct) {
+    const hr = Math.max(5, Math.min(80, Math.round(pct / 5) * 5));
+    document.getElementById("calc-hit-rate").value = hr;
+    document.getElementById("lbl-hit-rate").textContent = `${hr}%`;
+  }
+
+  function checkOvernightOrder(st) {
+    if (!priceHistory) return null;
+    return Poe2History.checkOrder(priceHistory, {
+      baseId: st.baseC.id,
+      quoteId: st.quoteC.id,
+      baseQty: st.qtyBase,
+      quoteQty: st.qBuy,
+      minVolume: st.qtyBase,
+      direction: st.dir,
+    });
+  }
+
+  function renderHitHistory(check, st) {
+    if (!check) {
+      const msg =
+        historyStatus === "loading" || historyStatus === "idle"
+          ? "Loading 7 days of price history…"
+          : historyStatus === "error"
+          ? "Couldn't load price history. The hit rate below is only a guess."
+          : "Not enough price history for this pair. The hit rate below is only a guess.";
+      return `<div class="hit-box"><div class="hit-note">${msg}</div></div>`;
+    }
+
+    const { touched, avgReached, total, dev } = check;
+    const isBuyDip = st.dir === "buy_dip";
+    const word = isBuyDip ? "low" : "high";
+    const better = isBuyDip ? "Buyers offering more" : "Sellers asking less";
+    let cls;
+    let verdict;
+    if (dev <= 0) {
+      cls = "pos";
+      verdict = "This is at or past the normal price, so it should fill easily. You're not getting a discount.";
+    } else if (touched === 0) {
+      cls = "bad";
+      verdict = `No trade got this ${word} all week. Very unlikely to fill.`;
+    } else if (avgReached === 0) {
+      cls = "warn";
+      verdict = `Some trades got this ${word}, but only as brief spikes: the hourly average never did. ${better} get filled before you, so treat this as a long shot.`;
+    } else if (avgReached / total < 0.25) {
+      cls = "warn";
+      verdict = `The hourly average got this ${word} a few times. Possible, but don't count on it.`;
+    } else {
+      cls = "pos";
+      verdict = `The hourly average got this ${word} regularly. A realistic target.`;
+    }
+    const away = dev > 0 ? `${fmtNum(dev * 100, 1)}% ${isBuyDip ? "below" : "above"} the 24h median. ` : "";
+    return `
+      <div class="hit-box">
+        <div class="hit-row"><span>A trade reached your price</span><strong class="${cls}">${touched} / ${total}</strong></div>
+        <div class="hit-row"><span>Hourly average reached it</span><strong class="${cls}">${avgReached} / ${total}</strong></div>
+        <div class="hit-verdict">${verdict}</div>
+        <div class="hit-note">${away}Counted in 8-hour blocks over the last 7 days.</div>
+      </div>`;
   }
 
   function computeCalcState() {
@@ -914,13 +1033,22 @@
   function recalcLive() {
     if (calcMode === "loop") return;
     const resEl = document.getElementById("calc-results");
-    const st = computeCalcState();
+    let st = computeCalcState();
+    let hitHtml = "";
+    if (st && calcMode === "overnight") {
+      const check = checkOvernightOrder(st);
+      hitHtml = renderHitHistory(check, st);
+      if (check && !hitRateManual) {
+        setHitRate(check.lowerBound * 100);
+        st = computeCalcState();
+      }
+    }
     if (!st) {
-      resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter valid Bid &amp; Ask rates.</div>`;
+      resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter both in-game ratios.</div>`;
       return;
     }
 
-    const { baseC, quoteC, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv, dir, hitRate } = st;
+    const { baseC, quoteC, bid, ask, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv, dir, hitRate } = st;
 
     if (calcMode === "roundtrip") {
       const profitQuote = qSell - qBuy;
@@ -939,9 +1067,12 @@
         goldSell > goldBuy * 5
           ? `<div class="warn-box">⚠ Breaking down into ${esc(quoteC.short)} costs <strong>${fmtNum(goldSell / Math.max(goldBuy, 1), 0)}× more Gold</strong> than trading up (${fmtGold(goldSell)} vs ${fmtGold(goldBuy)}). Consider pairing with Chaos or Divine instead.</div>`
           : "";
+      // Competing is always below Available when Buying = base, so the reverse means a mix-up.
       const lossWarn =
-        profitQuote <= 0
-          ? `<div class="warn-box">⚠ At integer quantities (${qBuy} buy vs ${qSell} sell), this spread does not beat rounding. Minimum Ask to profit: <strong>${fmtNum(breakevenAsk, 3)}</strong> (or increase Order Size).</div>`
+        bid > ask
+          ? `<div class="warn-box">⚠ These look swapped: Competing should be lower than Available. Check that Buying is set to ${esc(baseC.name)} in game.</div>`
+          : profitQuote <= 0
+          ? `<div class="warn-box">⚠ At integer quantities (${qBuy} buy vs ${qSell} sell), this spread does not beat rounding. Minimum sell ratio to profit: <strong>1 : ${fmtNum(breakevenAsk, 3)}</strong> (or increase Order Size).</div>`
           : "";
 
       resEl.innerHTML = `
@@ -1002,6 +1133,7 @@
           <span class="order-gold">${fmtGold(goldRisked)} risked</span>
         </div>
       </div>
+      ${hitHtml}
       <div class="metrics">
         <div class="metric">
           <span class="metric-lbl">Upside If Filled</span>
@@ -1539,6 +1671,7 @@
     document.getElementById("set-div-budget").value = settings.divBudget;
     document.getElementById("set-loop-floor").value = settings.minLoopProfitChaos;
     document.getElementById("set-display-unit").value = settings.displayUnit;
+    document.getElementById("set-overnight-gold").checked = Boolean(settings.showOvernightGold);
     document.getElementById("settings-modal").classList.remove("hidden");
   }
 
@@ -1601,6 +1734,7 @@
       settings.divBudget = Math.max(0.1, parseFloat(document.getElementById("set-div-budget").value) || 10);
       settings.minLoopProfitChaos = Math.max(0, parseFloat(document.getElementById("set-loop-floor").value) || 0);
       settings.displayUnit = document.getElementById("set-display-unit").value;
+      settings.showOvernightGold = document.getElementById("set-overnight-gold").checked;
       saveJson(STORAGE_SETTINGS, settings);
       closeSettings();
       renderOpportunities();
@@ -1639,11 +1773,17 @@
     ["calc-bid", "calc-ask"].forEach((id) => {
       document.getElementById(id).addEventListener("input", syncTwoWayDecimalToRatio);
     });
-    ["calc-qty", "calc-fee-base", "calc-fee-quote", "calc-ov-dir"].forEach((id) => {
+    document.getElementById("calc-ov-dir").addEventListener("change", () => syncCalculatorRef(true));
+    // A new pair, price or direction goes back to the hit rate from price history.
+    ["calc-base", "calc-quote", "calc-ov-dir", "calc-bid", "calc-bid-q", "calc-bid-b"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => { hitRateManual = false; }, true);
+    });
+    ["calc-qty", "calc-fee-base", "calc-fee-quote"].forEach((id) => {
       document.getElementById(id).addEventListener("input", recalcLive);
     });
     document.getElementById("calc-hit-rate").addEventListener("input", (e) => {
-      document.getElementById("lbl-hit-rate").textContent = `${e.target.value}%`;
+      hitRateManual = true;
+      document.getElementById("lbl-hit-rate").textContent = `${e.target.value}%, yours`;
       recalcLive();
     });
 
@@ -1742,6 +1882,10 @@
       e.target.value = "";
     });
   }
+
+  const otherVersion = document.getElementById("link-other-version");
+  otherVersion.href = IS_TEST ? "../" : "test/";
+  otherVersion.textContent = IS_TEST ? "Open live version →" : "Open test version →";
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});

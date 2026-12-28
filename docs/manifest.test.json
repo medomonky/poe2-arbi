@@ -1,0 +1,19 @@
+{
+  "name": "TEST PoE 2 Currency Arbitrage",
+  "short_name": "TEST PoE2 Arb",
+  "description": "Path of Exile 2 Currency Exchange flip scout, overnight wick finder, and live Gold-adjusted spread calculator.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d0f14",
+  "theme_color": "#7c2d12",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon.test.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

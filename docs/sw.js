@@ -1,8 +1,12 @@
-const CACHE_NAME = "poe2-arb-shell-v4";
+// Live and test (/test/) versions share one origin, so each only touches its own caches.
+const IS_TEST = self.registration.scope.includes("/test/");
+const CACHE_PREFIX = IS_TEST ? "poe2-arb-test-" : "poe2-arb-shell-";
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./history.js",
   "./app.js",
   "./manifest.json",
   "./icon.svg"
@@ -18,7 +22,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();

@@ -155,38 +155,89 @@ body {
   display: block;
 }
 
-/* MODE PILLS */
-.mode-pills {
+/* MODE TABS: two groups, each tab with its own icon and tag */
+.mode-groups {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-  background: var(--surface);
-  padding: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
   margin-bottom: 10px;
 }
 
-.mode-pills-4 {
-  grid-template-columns: repeat(4, 1fr);
+.mode-group {
+  --accent: var(--gold);
+  --accent-dim: var(--gold-dim);
+  min-width: 0;
+  padding: 6px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.mode-group-other {
+  --accent: var(--blue);
+  --accent-dim: rgba(96, 165, 250, 0.14);
+}
+
+.mode-group-title {
+  margin-bottom: 5px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.mode-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
 }
 
 .mode-pill {
-  min-height: 40px;
-  border: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  min-height: 64px;
+  padding: 7px 1px 6px;
+  border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
   color: var(--muted);
-  font-weight: 600;
-  font-size: 12.5px;
-  padding: 4px 2px;
+  font-family: inherit;
   cursor: pointer;
 }
 
+.mode-icon {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mode-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mode-tag {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+@media (max-width: 350px) {
+  .mode-name { font-size: 11px; }
+  .mode-tag { font-size: 10px; }
+}
+
 .mode-pill.active {
-  background: var(--gold-dim);
-  color: var(--gold);
-  border: 1px solid rgba(229, 180, 84, 0.35);
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .info-banner {
@@ -921,4 +972,109 @@ input:focus, select:focus {
   font-size: 10px;
   font-weight: 800;
   padding: 1px 5px;
+}
+
+/* ITEMS TRADED PER HOUR */
+.item-vol {
+  margin-top: 2px;
+}
+
+/* CALCULATOR: WHERE TO FIND THE RATIOS IN GAME */
+.game-hint {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.game-hint strong {
+  color: var(--text);
+}
+
+/* Currency name inside a label stays on the label's line */
+.input-grid label span span {
+  display: inline;
+  margin: 0;
+}
+
+/* OVERNIGHT CALCULATOR: PRICE HISTORY CHECK */
+.hit-box {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.hit-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 13.5px;
+}
+
+.hit-row strong {
+  white-space: nowrap;
+}
+
+.hit-row .pos { color: var(--green); }
+.hit-row .warn { color: var(--amber); }
+.hit-row .bad { color: var(--red); }
+
+.hit-verdict {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.hit-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Checkbox row in Settings */
+.check-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.check-field input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--gold);
+}
+
+/* LIVE / TEST SWITCH IN SETTINGS */
+.version-link {
+  display: block;
+  padding: 10px 0 14px;
+  color: var(--blue);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* TEST VERSION LABEL (only shown when served from /test/) */
+.test-tag {
+  display: none;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #1a1000;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  vertical-align: 2px;
+}
+
+.is-test .test-tag {
+  display: inline-block;
+}
+
+.is-test .topbar {
+  border-top: 4px solid var(--amber);
 }
