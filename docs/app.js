@@ -24,6 +24,7 @@
     loopSimultaneous: false,
     hideHeavyQueues: false,
     rateStyle: "ratio", // ratio | decimal
+    showOvernightGold: false, // the two gold blocks on Overnight cards
   };
 
   let marketData = null;
@@ -642,6 +643,18 @@
     }
 
     // OVERNIGHT MODE
+    const goldBlocks = settings.showOvernightGold
+      ? `
+          <div class="metric">
+            <span class="metric-lbl">Gold Risked If Cancelled</span>
+            <span class="metric-val ${gm.goldRisked <= 3000 ? "pos" : "warn"}">${fmtGold(gm.goldRisked, gm.riskVer)}</span>
+          </div>
+          <div class="metric">
+            <span class="metric-lbl">Eff. Gold / Fill (total)</span>
+            <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
+          </div>
+`
+      : "";
     const orderStr = item.is_trade_up
       ? `<strong>I Want:</strong> ${item.order_base_qty} ${esc(item.base.short)} · <strong>I Have:</strong> ${item.order_quote_qty} ${esc(item.quote.short)}`
       : `<strong>I Want:</strong> ${item.order_quote_qty} ${esc(item.quote.short)} · <strong>I Have:</strong> ${item.order_base_qty} ${esc(item.base.short)}`;
@@ -668,14 +681,7 @@
             <span class="metric-lbl">Upside If Filled</span>
             <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.upside_div)}</span>
           </div>
-          <div class="metric">
-            <span class="metric-lbl">Gold Risked If Cancelled</span>
-            <span class="metric-val ${gm.goldRisked <= 3000 ? "pos" : "warn"}">${fmtGold(gm.goldRisked, gm.riskVer)}</span>
-          </div>
-          <div class="metric">
-            <span class="metric-lbl">Eff. Gold / Fill (total)</span>
-            <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
-          </div>
+          ${goldBlocks}
         </div>
         ${sparkHtml}
         <div class="card-actions">
@@ -1665,6 +1671,7 @@
     document.getElementById("set-div-budget").value = settings.divBudget;
     document.getElementById("set-loop-floor").value = settings.minLoopProfitChaos;
     document.getElementById("set-display-unit").value = settings.displayUnit;
+    document.getElementById("set-overnight-gold").checked = Boolean(settings.showOvernightGold);
     document.getElementById("settings-modal").classList.remove("hidden");
   }
 
@@ -1727,6 +1734,7 @@
       settings.divBudget = Math.max(0.1, parseFloat(document.getElementById("set-div-budget").value) || 10);
       settings.minLoopProfitChaos = Math.max(0, parseFloat(document.getElementById("set-loop-floor").value) || 0);
       settings.displayUnit = document.getElementById("set-display-unit").value;
+      settings.showOvernightGold = document.getElementById("set-overnight-gold").checked;
       saveJson(STORAGE_SETTINGS, settings);
       closeSettings();
       renderOpportunities();
