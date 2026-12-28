@@ -939,6 +939,25 @@
     });
   }
 
+  /**
+   * Only whole items can be traded, so a small order can end up far from the typed price
+   * (3 Chaos at 8.33 Chaos per Annul becomes 1 Annul for 3 Chaos). Returns the smallest
+   * size that keeps the price within 1.5%, or null when the current size is fine.
+   */
+  function findBetterSize(st) {
+    const off = (base, quote) => Math.abs(quote / base / st.bid - 1);
+    if (off(st.qtyBase, st.qBuy) <= 0.03) return null;
+    for (let quote = 1; quote <= 200; quote++) {
+      const base = Math.round(quote / st.bid);
+      if (base >= 1 && off(base, quote) <= 0.015) return { base, quote };
+    }
+    for (let base = 1; base <= 200; base++) {
+      const quote = Math.round(base * st.bid);
+      if (quote >= 1 && off(base, quote) <= 0.015) return { base, quote };
+    }
+    return { base: 0, quote: 0 };
+  }
+
   function renderHitHistory(check, st) {
     if (!check) {
       const msg =
@@ -1035,6 +1054,22 @@
     const resEl = document.getElementById("calc-results");
     let st = computeCalcState();
     let hitHtml = "";
+    const better = st && calcMode === "overnight" ? findBetterSize(st) : null;
+    document.getElementById("btn-log-from-calc").classList.toggle("hidden", Boolean(better));
+    if (better) {
+      const { baseC, quoteC, qtyBase, qBuy } = st;
+      const fix = better.base
+        ? `<button type="button" class="btn-primary full-width" id="btn-fix-size">Use ${better.base} ${esc(baseC.short)} : ${better.quote} ${esc(quoteC.short)}</button>`
+        : "Try a bigger order size.";
+      resEl.innerHTML = `
+        <div class="warn-box">⚠ <strong>${qtyBase} ${esc(baseC.short)} is the wrong size for this price.</strong> You can only trade whole items, so it would become ${qtyBase} ${esc(baseC.short)} for ${qBuy} ${esc(quoteC.short)}, which isn't the price you typed. Order size counts ${esc(baseC.short)}, not ${esc(quoteC.short)}.</div>
+        ${fix}`;
+      document.getElementById("btn-fix-size")?.addEventListener("click", () => {
+        document.getElementById("calc-qty").value = better.base;
+        recalcLive();
+      });
+      return;
+    }
     if (st && calcMode === "overnight") {
       const check = checkOvernightOrder(st);
       hitHtml = renderHitHistory(check, st);
@@ -1109,7 +1144,10 @@
     }
 
     const isBuyDip = dir === "buy_dip";
-    const upsideQuote = isBuyDip ? qSell - qBuy : qBuy - qSell;
+    // When the quote item is worth more than the base, whole-item rounding would hide
+    // the profit (3.29 vs 3 Annul), so keep the fraction.
+    const exitQuote = st.bid < 1 ? qtyBase * st.ask : qSell;
+    const upsideQuote = isBuyDip ? exitQuote - qBuy : qBuy - exitQuote;
     const upsideDiv = upsideQuote * qDivVal;
     const upsideChaos = upsideDiv * chaosPerDiv;
     const goldRisked = isBuyDip ? qtyBase * feeBase : qBuy * feeQuote;
@@ -1137,7 +1175,7 @@
       <div class="metrics">
         <div class="metric">
           <span class="metric-lbl">Upside If Filled</span>
-          <span class="metric-val ${upsideQuote > 0 ? "pos" : "warn"}">${upsideQuote >= 0 ? "+" : ""}${fmtNum(upsideQuote, 0)} ${esc(quoteC.short)} (${fmtProfitInDisplayUnit(upsideDiv)})</span>
+          <span class="metric-val ${upsideQuote > 0 ? "pos" : "warn"}">${upsideQuote >= 0 ? "+" : ""}${fmtNum(upsideQuote, st.bid < 1 ? 2 : 0)} ${esc(quoteC.short)} (${fmtProfitInDisplayUnit(upsideDiv)})</span>
         </div>
         <div class="metric">
           <span class="metric-lbl">Gold Risked Tonight</span>

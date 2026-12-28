@@ -1048,6 +1048,10 @@ input:focus, select:focus {
   accent-color: var(--gold);
 }
 
+#btn-fix-size {
+  margin-top: 10px;
+}
+
 /* LIVE / TEST SWITCH IN SETTINGS */
 .version-link {
   display: block;

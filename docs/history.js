@@ -77,8 +77,11 @@ const Poe2History = (() => {
     const sign = isBuy ? -1 : 1;
     let dev = sign * (quoteQty / baseQty / med - 1);
     // Card orders are rounded to whole items: use the exact step they came from.
+    // Orders that round to less than one item never came from a card, so they don't count.
     const round = isBuy ? Math.floor : Math.ceil;
-    const step = SCORER_DEVS.find((d) => Math.max(1, round(baseQty * med * (1 + sign * d))) === quoteQty);
+    // Like the scorer, skip steps too small to matter at this order size.
+    const minStep = 1.5 / Math.max(1, Math.round(baseQty * med));
+    const step = SCORER_DEVS.find((d) => d > minStep && round(baseQty * med * (1 + sign * d)) === quoteQty);
     if (step) dev = step;
 
     let touched = 0;

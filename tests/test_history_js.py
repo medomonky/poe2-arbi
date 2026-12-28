@@ -27,7 +27,11 @@ class TestHistoryJs(unittest.TestCase):
         return json.loads(out.stdout)
 
     def test_matches_overnight_cards(self):
-        rng = random.Random(7)
+        for seed in range(12):
+            with self.subTest(seed=seed):
+                self.check_cards(random.Random(seed))
+
+    def check_cards(self, rng):
         catalog = json.loads((ROOT / "data" / "currencies.json").read_text(encoding="utf-8"))
         cs = [c for c in catalog["currencies"] if c["category"] == "Currency"][:9]
         value = {c["id"]: v for c, v in zip(cs, (1, 1 / 21, 1 / 360, 900, 2.4, 0.4, 0.05, 0.009, 4.5))}
@@ -73,6 +77,13 @@ class TestHistoryJs(unittest.TestCase):
         self.assertEqual(spiky["avgReached"], 0)
         self.assertEqual(never["touched"], 0)
         self.assertIsNone(missing)
+
+    def test_tiny_order_is_judged_at_its_real_price(self):
+        # 1 b for 3 a when 1 b is worth ~8.2 a: a terrible price, so not a "6% dip".
+        rows = [[1000 * 3600 + h * 3600, 0.121, 0.11, 0.13, 5000, 600, 0, 0, 0, 0] for h in range(100)]
+        [r] = self.check({"latest_hour_ts": rows[-1][0], "pairs": {"a|b": rows}}, [
+            {"baseId": "a", "quoteId": "b", "baseQty": 3, "quoteQty": 1, "minVolume": 3, "direction": "buy_dip"}])
+        self.assertLess(r["dev"], 0)
 
 
 if __name__ == "__main__":
