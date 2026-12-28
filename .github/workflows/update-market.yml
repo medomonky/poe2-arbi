@@ -1,0 +1,71 @@
+name: Update PoE 2 Market Data & Deploy PWA
+
+on:
+  schedule:
+    # Poll early after each UTC hour (:04, :12, :22) so fresh hourly digests deploy quickly;
+    # --skip-if-current exits in ~5s without redeploying once the new hour has been published.
+    - cron: "4,12,22 * * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Hours to backfill if no prior history exists (default 168)"
+        required: false
+        default: "168"
+  push:
+    branches: ["main"]
+    paths:
+      - "docs/**"
+      - "data/**"
+      - "scripts/**"
+      - ".github/workflows/update-market.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-deploy"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Setup GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Fetch GGG Currency Exchange data & score opportunities
+        id: fetch
+        env:
+          REMOTE_HISTORY_URL: ${{ steps.pages.outputs.base_url }}/data/history.json
+          HOURS: ${{ github.event.inputs.hours || '168' }}
+          SKIP_FLAG: ${{ github.event_name == 'schedule' && '--skip-if-current' || '' }}
+        run: |
+          python scripts/fetch_and_score.py --hours "$HOURS" --delay 0.08 $SKIP_FLAG
+
+      - name: Upload PWA artifact
+        if: github.event_name != 'schedule' || steps.fetch.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: github.event_name != 'schedule' || steps.fetch.outputs.changed == 'true'
+        uses: actions/deploy-pages@v4

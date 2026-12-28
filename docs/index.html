@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0f14" />
+  <title>PoE 2 Currency Arbitrage</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>PoE 2 Arb</h1>
+          <div class="subline">
+            <span id="league-name">Conquerors of Wraeclast</span>
+            <span class="sep">·</span>
+            <span id="data-age" class="age-pill">Loading…</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-refresh" class="icon-btn" title="Refresh data" aria-label="Refresh">↻</button>
+        <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+      </div>
+    </div>
+    <div class="ticker-row" id="hub-ticker">
+      <span>1 Div = <strong id="tick-c-div">—</strong> Chaos</span>
+      <span>1 Div = <strong id="tick-ex-div">—</strong> Ex</span>
+      <span>1 Chaos = <strong id="tick-ex-c">—</strong> Ex</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: OPPORTUNITIES -->
+    <section id="tab-opportunities" class="tab-panel active">
+      <div class="mode-pills mode-pills-4" role="tablist">
+        <button class="mode-pill active" data-mode="short_term">Short-Term</button>
+        <button class="mode-pill" data-mode="passive">Passive 4h</button>
+        <button class="mode-pill" data-mode="overnight">Overnight</button>
+        <button class="mode-pill" data-mode="loops">Loops 3× </button>
+      </div>
+
+      <div id="mode-explainer" class="info-banner"></div>
+
+      <div class="filter-bar">
+        <input type="search" id="search-pair" placeholder="Filter currency (e.g. Divine, Chaos, Annul)…" autocomplete="off" />
+        <select id="sort-select" aria-label="Sort opportunities">
+          <option value="score">Best Score</option>
+          <option value="volume">Highest Volume</option>
+          <option value="gold">Lowest Gold Cost</option>
+          <option value="edge">Biggest Swing / Edge</option>
+        </select>
+      </div>
+
+      <div class="chip-row">
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-fits-budget" checked />
+          <span id="lbl-fits-budget">Fits My Budget</span>
+        </label>
+        <label class="toggle-chip hidden" id="wrap-trade-up-only">
+          <input type="checkbox" id="chk-trade-up-only" checked />
+          <span>Low-Gold Trade-Up Only</span>
+        </label>
+        <label class="toggle-chip hidden" id="wrap-hide-thin">
+          <input type="checkbox" id="chk-hide-thin" />
+          <span>Hide Thin Books</span>
+        </label>
+        <label class="toggle-chip hidden" id="wrap-loop-floor">
+          <input type="checkbox" id="chk-loop-floor" checked />
+          <span id="lbl-loop-floor">Profit ≥ 10c</span>
+        </label>
+        <label class="toggle-chip hidden" id="wrap-loop-sim">
+          <input type="checkbox" id="chk-loop-sim" />
+          <span>Simultaneous Inventory</span>
+        </label>
+        <label class="toggle-chip hidden" id="wrap-loop-queue">
+          <input type="checkbox" id="chk-loop-queue" />
+          <span>Hide Heavy Queues</span>
+        </label>
+      </div>
+
+      <div id="cards-list" class="cards-list">
+        <div class="empty-state">Loading live market data…</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: LIVE CALCULATOR -->
+    <section id="tab-calculator" class="tab-panel">
+      <div class="card calc-card">
+        <div class="calc-header">
+          <h2>Live In-Game Calculator</h2>
+          <div class="mini-pills">
+            <button class="mini-pill active" data-calc-mode="roundtrip">Round-Trip</button>
+            <button class="mini-pill" data-calc-mode="overnight">Overnight</button>
+            <button class="mini-pill" data-calc-mode="loop">3-Leg Loop</button>
+          </div>
+        </div>
+
+        <div class="input-mode-row">
+          <span class="input-mode-lbl">Price Input Style:</span>
+          <div class="mini-pills">
+            <button class="mini-pill active" data-rate-style="ratio">Ange Ratio (X : Y)</button>
+            <button class="mini-pill" data-rate-style="decimal">Decimal</button>
+          </div>
+        </div>
+
+        <!-- 2-WAY CALCULATOR SECTION (Round-Trip & Overnight) -->
+        <div id="calc-two-way">
+          <div class="pair-select-grid">
+            <label>
+              <span>Base Currency (Higher value)</span>
+              <select id="calc-base"></select>
+            </label>
+            <button id="btn-swap-pair" class="swap-btn" title="Swap Base & Quote" aria-label="Swap">⇄</button>
+            <label>
+              <span>Quote Currency (Paid in)</span>
+              <select id="calc-quote"></select>
+            </label>
+          </div>
+
+          <div id="calc-ref-bar" class="ref-bar">Reference 24h VWAP: —</div>
+
+          <!-- Decimal inputs -->
+          <div id="two-way-decimal" class="input-grid hidden">
+            <label>
+              <span id="lbl-bid">Buy Bid (Ange's highest buyer)</span>
+              <input type="number" id="calc-bid" step="any" min="0" inputmode="decimal" placeholder="e.g. 20.2" />
+            </label>
+            <label id="wrap-ask">
+              <span id="lbl-ask">Sell Ask (Ange's lowest seller)</span>
+              <input type="number" id="calc-ask" step="any" min="0" inputmode="decimal" placeholder="e.g. 21.4" />
+            </label>
+          </div>
+
+          <!-- Ange whole-number X:Y ratio inputs -->
+          <div id="two-way-ratio" class="ratio-stack">
+            <div class="ratio-box">
+              <div class="ratio-head">
+                <span id="lbl-ratio-bid">Buy Bid (Ange's highest buyer)</span>
+                <small id="sub-ratio-bid" class="ratio-sub">—</small>
+              </div>
+              <div class="ratio-pair">
+                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-bid-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
+                <span class="ratio-unit" id="ru-bid-b">Div</span>
+              </div>
+            </div>
+            <div class="ratio-box">
+              <div class="ratio-head">
+                <span id="lbl-ratio-ask">Sell Ask (Ange's lowest seller)</span>
+                <small id="sub-ratio-ask" class="ratio-sub">—</small>
+              </div>
+              <div class="ratio-pair">
+                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-ask-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
+                <span class="ratio-unit" id="ru-ask-b">Div</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="input-grid">
+            <label>
+              <span>Order Size (<span id="lbl-qty-unit">Base</span>)</span>
+              <input type="number" id="calc-qty" step="1" min="1" value="1" inputmode="numeric" />
+            </label>
+            <div class="quick-qty">
+              <span>Quick size</span>
+              <div class="quick-qty-btns">
+                <button type="button" data-qty="1">1</button>
+                <button type="button" data-qty="2">2</button>
+                <button type="button" data-qty="5">5</button>
+                <button type="button" data-qty="10">10</button>
+                <button type="button" id="btn-qty-budget">Max</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wrap-hit-rate" class="input-grid hidden">
+            <label>
+              <span>Overnight Direction</span>
+              <select id="calc-ov-dir">
+                <option value="buy_dip">Buy Dip (Trade Up — Low Gold)</option>
+                <option value="sell_spike">Sell Spike (Break Down — High Gold)</option>
+              </select>
+            </label>
+            <label>
+              <span>Est. Hit Rate (<strong id="lbl-hit-rate">20%</strong>)</span>
+              <input type="range" id="calc-hit-rate" min="5" max="80" step="5" value="20" />
+            </label>
+          </div>
+
+          <details class="fee-override">
+            <summary>Gold fees per unit (<span id="lbl-fee-summary">—</span>)</summary>
+            <div class="input-grid">
+              <label>
+                <span id="lbl-fee-base">Base Gold / unit</span>
+                <input type="number" id="calc-fee-base" min="0" step="10" inputmode="numeric" />
+              </label>
+              <label>
+                <span id="lbl-fee-quote">Quote Gold / unit</span>
+                <input type="number" id="calc-fee-quote" min="0" step="10" inputmode="numeric" />
+              </label>
+            </div>
+            <button type="button" id="btn-save-fees" class="btn-secondary btn-sm">Save custom Gold fees locally</button>
+          </details>
+
+          <div id="calc-results" class="calc-results"></div>
+
+          <button type="button" id="btn-log-from-calc" class="btn-primary full-width">+ Log This Order in My Trades</button>
+        </div>
+
+        <!-- 3-LEG LOOP CALCULATOR SECTION -->
+        <div id="calc-loop" class="hidden">
+          <div class="loop-exec-row">
+            <span class="input-mode-lbl">Execution:</span>
+            <div class="mini-pills">
+              <button class="mini-pill active" data-loop-exec="sequential">Sequential (1→2→3)</button>
+              <button class="mini-pill" data-loop-exec="simultaneous">Simultaneous (All 3)</button>
+            </div>
+          </div>
+
+          <div class="loop-curr-grid">
+            <label>
+              <span>Start / End (A)</span>
+              <select id="loop-c0"></select>
+            </label>
+            <label>
+              <span>Hop 1 (B)</span>
+              <select id="loop-c1"></select>
+            </label>
+            <label>
+              <span>Hop 2 (C)</span>
+              <select id="loop-c2"></select>
+            </label>
+          </div>
+
+          <div class="loop-top-actions">
+            <label class="loop-start-qty">
+              <span>Start Amount (<span id="lbl-loop-unit">A</span>)</span>
+              <input type="number" id="loop-start-qty" step="1" min="1" value="40" inputmode="numeric" />
+            </label>
+            <div class="loop-btns">
+              <button type="button" id="btn-loop-rotate" class="btn-secondary btn-sm" title="Rotate starting currency">↻ Rotate</button>
+              <button type="button" id="btn-loop-reverse" class="btn-secondary btn-sm" title="Reverse loop direction">⇄ Reverse</button>
+              <button type="button" id="btn-loop-fill-ref" class="btn-secondary btn-sm" title="Reset legs to 24h reference">Reset Ref</button>
+            </div>
+          </div>
+
+          <div id="loop-legs-inputs" class="ratio-stack"></div>
+
+          <details id="wrap-mid-loop" class="fee-override">
+            <summary>Mid-Loop Recovery (if Leg 1 already filled)</summary>
+            <div class="input-grid" style="margin-top:8px;">
+              <label>
+                <span>Actual <span id="lbl-mid-b">B</span> received from Leg 1</span>
+                <input type="number" id="loop-mid-b" step="1" min="0" inputmode="numeric" placeholder="Leave empty before Leg 1" />
+              </label>
+              <label>
+                <span>Live Unwind Rate (A per 1 B)</span>
+                <input type="number" id="loop-unwind-rate" step="any" min="0" inputmode="decimal" placeholder="Optional direct B→A" />
+              </label>
+            </div>
+          </details>
+
+          <div id="loop-results" class="calc-results"></div>
+
+          <button type="button" id="btn-log-from-loop" class="btn-primary full-width">+ Log This 3-Leg Loop in My Trades</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MY TRADES -->
+    <section id="tab-trades" class="tab-panel">
+      <div class="stats-grid" id="trade-stats"></div>
+
+      <div class="trades-toolbar">
+        <h2>Logged Orders</h2>
+        <div class="toolbar-btns">
+          <button type="button" id="btn-export-trades" class="btn-secondary btn-sm">Export</button>
+          <label class="btn-secondary btn-sm file-btn">
+            Import
+            <input type="file" id="inp-import-trades" accept="application/json" hidden />
+          </label>
+        </div>
+      </div>
+
+      <div id="trades-list" class="cards-list"></div>
+    </section>
+  </main>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2>Settings &amp; Budget</h2>
+        <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Gold Budget (your current Gold)</span>
+          <input type="number" id="set-gold-budget" step="10000" min="1000" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>Working Currency Budget (in Divine)</span>
+          <input type="number" id="set-div-budget" step="0.5" min="0.1" inputmode="decimal" />
+        </label>
+        <label class="field">
+          <span>Min Loop Profit Floor (in Chaos — Go / No-Go threshold)</span>
+          <input type="number" id="set-loop-floor" step="1" min="0" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>Display Profit Unit</span>
+          <select id="set-display-unit">
+            <option value="chaos">Chaos Orb</option>
+            <option value="exalted">Exalted Orb</option>
+            <option value="divine">Divine Orb</option>
+          </select>
+        </label>
+        <div class="modal-note">
+          Settings and custom Gold fees are stored privately on your device in <code>localStorage</code>.
+          Data refreshes automatically shortly after each UTC hour via GitHub Actions from GGG's public PoE 2 Currency Exchange feed.
+        </div>
+        <button type="button" id="btn-save-settings" class="btn-primary full-width">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM NAVIGATION (MOBILE THUMB-FRIENDLY) -->
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button class="nav-btn active" data-tab="opportunities">
+      <span class="nav-icon">◈</span>
+      <span>Scout</span>
+    </button>
+    <button class="nav-btn" data-tab="calculator">
+      <span class="nav-icon">⊞</span>
+      <span>Calculator</span>
+    </button>
+    <button class="nav-btn" data-tab="trades">
+      <span class="nav-icon">☰</span>
+      <span>My Trades</span>
+      <span id="badge-active-trades" class="nav-badge hidden">0</span>
+    </button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
