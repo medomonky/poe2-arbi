@@ -939,6 +939,48 @@ input:focus, select:focus {
   color: var(--text);
 }
 
+/* Currency name inside a label stays on the label's line */
+.input-grid label span span {
+  display: inline;
+  margin: 0;
+}
+
+/* OVERNIGHT CALCULATOR: PRICE HISTORY CHECK */
+.hit-box {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.hit-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 13.5px;
+}
+
+.hit-row strong {
+  white-space: nowrap;
+}
+
+.hit-row .pos { color: var(--green); }
+.hit-row .warn { color: var(--amber); }
+.hit-row .bad { color: var(--red); }
+
+.hit-verdict {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.hit-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* LIVE / TEST SWITCH IN SETTINGS */
 .version-link {
   display: block;

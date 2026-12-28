@@ -6,6 +6,7 @@
   const IS_TEST = location.pathname.includes("/test/");
   const STORAGE_PREFIX = IS_TEST ? "poe2arb_test_" : "poe2arb_";
   const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
+  const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
 
   const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
   const STORAGE_TRADES = `${STORAGE_PREFIX}trades_v1`;
@@ -30,6 +31,9 @@
   let pairLookup = new Map();
   let currentMode = "short_term"; // short_term | passive | overnight | loops
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
+  let priceHistory = null; // 7 days of hourly prices, loaded when the Overnight calculator opens
+  let historyStatus = "idle"; // idle | loading | ready | error
+  let hitRateManual = false; // true once the user drags the hit rate slider
   let loopExec = "sequential"; // sequential | simultaneous
 
   // Live 3-leg calculator state: each leg i converts c[i] -> c[(i+1)%3]
@@ -205,6 +209,7 @@
       }
 
       updateHeader();
+      if (calcMode === "overnight") loadPriceHistory();
       populateCalculatorSelects();
       renderOpportunities();
       recalcLive();
@@ -656,8 +661,8 @@
         </div>
         <div class="metrics">
           <div class="metric">
-            <span class="metric-lbl">Overnight Hit History (8h)</span>
-            <span class="metric-val">${item.hits} / ${item.total_windows} nights <small>(LB ${item.wilson_lb_pct}%)</small></span>
+            <span class="metric-lbl">Price Hits (8h blocks, 7 days)</span>
+            <span class="metric-val">${item.hits} / ${item.total_windows} blocks <small>(LB ${item.wilson_lb_pct}%)</small></span>
           </div>
           <div class="metric">
             <span class="metric-lbl">Upside If Filled</span>
@@ -816,8 +821,13 @@
     if (refRate) {
       refEl.innerHTML = `24h Reference: <strong>1 ${esc(baseC.short)} ≈ ${fmtNum(refRate, 4)} ${esc(quoteC.short)}</strong>`;
       if (overwriteBidAsk || !document.getElementById("calc-bid").value) {
-        const spread = calcMode === "overnight" ? 0.12 : 0.03;
-        setTwoWayRates(fmtInputRate(refRate * (1 - spread)), 1, fmtInputRate(refRate * (1 + spread)), 1);
+        hitRateManual = false;
+        if (calcMode === "overnight") {
+          const isDip = document.getElementById("calc-ov-dir").value === "buy_dip";
+          setTwoWayRates(fmtInputRate(refRate * (isDip ? 0.88 : 1.12)), 1, fmtInputRate(refRate), 1);
+        } else {
+          setTwoWayRates(fmtInputRate(refRate * 0.97), 1, fmtInputRate(refRate * 1.03), 1);
+        }
       }
     } else {
       refEl.textContent = "No 24h reference rate — enter the live in-game ratios below.";
@@ -850,9 +860,8 @@
       document.getElementById("calc-ov-dir").value = item.direction;
       document.getElementById("calc-qty").value = item.order_base_qty;
       setTwoWayRates(item.order_quote_qty, item.order_base_qty, item.normal_quote_qty, item.order_base_qty);
-      const hr = Math.max(5, Math.min(80, Math.round(item.wilson_lb_pct / 5) * 5 || 15));
-      document.getElementById("calc-hit-rate").value = hr;
-      document.getElementById("lbl-hit-rate").textContent = `${hr}%`;
+      hitRateManual = false;
+      setHitRate(item.wilson_lb_pct);
     } else if (item.mode === "passive") {
       setCalcMode("roundtrip");
       document.getElementById("calc-qty").value = item.buy_qty_base;
@@ -885,8 +894,86 @@
     document.getElementById("lbl-ratio-bid").textContent = bidLabel;
     document.getElementById("lbl-ratio-ask").textContent = askLabel;
 
+    if (isOv) loadPriceHistory();
     if (isLoop) recalcLoop();
     else recalcLive();
+  }
+
+  async function loadPriceHistory() {
+    const wanted = marketData?.latest_hour_ts;
+    if (!wanted || historyStatus === "loading") return;
+    if (priceHistory && priceHistory.latest_hour_ts >= wanted) return;
+    historyStatus = "loading";
+    try {
+      const resp = await fetch(`${HISTORY_URL}?v=${wanted}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      priceHistory = await resp.json();
+      historyStatus = "ready";
+    } catch {
+      historyStatus = priceHistory ? "ready" : "error";
+    }
+    recalcLive();
+  }
+
+  function setHitRate(pct) {
+    const hr = Math.max(5, Math.min(80, Math.round(pct / 5) * 5));
+    document.getElementById("calc-hit-rate").value = hr;
+    document.getElementById("lbl-hit-rate").textContent = `${hr}%`;
+  }
+
+  function checkOvernightOrder(st) {
+    if (!priceHistory) return null;
+    return Poe2History.checkOrder(priceHistory, {
+      baseId: st.baseC.id,
+      quoteId: st.quoteC.id,
+      baseQty: st.qtyBase,
+      quoteQty: st.qBuy,
+      minVolume: st.qtyBase,
+      direction: st.dir,
+    });
+  }
+
+  function renderHitHistory(check, st) {
+    if (!check) {
+      const msg =
+        historyStatus === "loading" || historyStatus === "idle"
+          ? "Loading 7 days of price history…"
+          : historyStatus === "error"
+          ? "Couldn't load price history. The hit rate below is only a guess."
+          : "Not enough price history for this pair. The hit rate below is only a guess.";
+      return `<div class="hit-box"><div class="hit-note">${msg}</div></div>`;
+    }
+
+    const { touched, avgReached, total, dev } = check;
+    const isBuyDip = st.dir === "buy_dip";
+    const word = isBuyDip ? "low" : "high";
+    const better = isBuyDip ? "Buyers offering more" : "Sellers asking less";
+    let cls;
+    let verdict;
+    if (dev <= 0) {
+      cls = "pos";
+      verdict = "This is at or past the normal price, so it should fill easily. You're not getting a discount.";
+    } else if (touched === 0) {
+      cls = "bad";
+      verdict = `No trade got this ${word} all week. Very unlikely to fill.`;
+    } else if (avgReached === 0) {
+      cls = "warn";
+      verdict = `Some trades got this ${word}, but only as brief spikes: the hourly average never did. ${better} get filled before you, so treat this as a long shot.`;
+    } else if (avgReached / total < 0.25) {
+      cls = "warn";
+      verdict = `The hourly average got this ${word} a few times. Possible, but don't count on it.`;
+    } else {
+      cls = "pos";
+      verdict = `The hourly average got this ${word} regularly. A realistic target.`;
+    }
+    const away = dev > 0 ? `${fmtNum(dev * 100, 1)}% ${isBuyDip ? "below" : "above"} the 24h median. ` : "";
+    return `
+      <div class="hit-box">
+        <div class="hit-row"><span>A trade reached your price</span><strong class="${cls}">${touched} / ${total}</strong></div>
+        <div class="hit-row"><span>Hourly average reached it</span><strong class="${cls}">${avgReached} / ${total}</strong></div>
+        <div class="hit-verdict">${verdict}</div>
+        <div class="hit-note">${away}Counted in 8-hour blocks over the last 7 days.</div>
+      </div>`;
   }
 
   function computeCalcState() {
@@ -940,7 +1027,16 @@
   function recalcLive() {
     if (calcMode === "loop") return;
     const resEl = document.getElementById("calc-results");
-    const st = computeCalcState();
+    let st = computeCalcState();
+    let hitHtml = "";
+    if (st && calcMode === "overnight") {
+      const check = checkOvernightOrder(st);
+      hitHtml = renderHitHistory(check, st);
+      if (check && !hitRateManual) {
+        setHitRate(check.lowerBound * 100);
+        st = computeCalcState();
+      }
+    }
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter both in-game ratios.</div>`;
       return;
@@ -1031,6 +1127,7 @@
           <span class="order-gold">${fmtGold(goldRisked)} risked</span>
         </div>
       </div>
+      ${hitHtml}
       <div class="metrics">
         <div class="metric">
           <span class="metric-lbl">Upside If Filled</span>
@@ -1668,11 +1765,17 @@
     ["calc-bid", "calc-ask"].forEach((id) => {
       document.getElementById(id).addEventListener("input", syncTwoWayDecimalToRatio);
     });
-    ["calc-qty", "calc-fee-base", "calc-fee-quote", "calc-ov-dir"].forEach((id) => {
+    document.getElementById("calc-ov-dir").addEventListener("change", () => syncCalculatorRef(true));
+    // A new pair, price or direction goes back to the hit rate from price history.
+    ["calc-base", "calc-quote", "calc-ov-dir", "calc-bid", "calc-bid-q", "calc-bid-b"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => { hitRateManual = false; }, true);
+    });
+    ["calc-qty", "calc-fee-base", "calc-fee-quote"].forEach((id) => {
       document.getElementById(id).addEventListener("input", recalcLive);
     });
     document.getElementById("calc-hit-rate").addEventListener("input", (e) => {
-      document.getElementById("lbl-hit-rate").textContent = `${e.target.value}%`;
+      hitRateManual = true;
+      document.getElementById("lbl-hit-rate").textContent = `${e.target.value}%, yours`;
       recalcLive();
     });
 
