@@ -922,3 +922,30 @@ input:focus, select:focus {
   font-weight: 800;
   padding: 1px 5px;
 }
+
+/* ITEMS TRADED PER HOUR */
+.item-vol {
+  margin-top: 2px;
+}
+
+/* TEST VERSION LABEL (only shown when served from /test/) */
+.test-tag {
+  display: none;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #1a1000;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  vertical-align: 2px;
+}
+
+.is-test .test-tag {
+  display: inline-block;
+}
+
+.is-test .topbar {
+  border-top: 4px solid var(--amber);
+}

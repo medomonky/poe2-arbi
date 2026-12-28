@@ -8,6 +8,15 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    // Test version (served from /test/): own name, icon and label so it can't be mistaken for the live app.
+    if (location.pathname.includes("/test/")) {
+      document.documentElement.classList.add("is-test");
+      document.title = "TEST · PoE 2 Currency Arbitrage";
+      document.querySelector('link[rel="manifest"]').href = "manifest.test.json";
+      document.querySelector('link[rel="icon"]').href = "icon.test.svg";
+    }
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +24,7 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <div>
-          <h1>PoE 2 Arb</h1>
+          <h1>PoE 2 Arb <span class="test-tag">TEST</span></h1>
           <div class="subline">
             <span id="league-name">Conquerors of Wraeclast</span>
             <span class="sep">·</span>

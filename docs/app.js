@@ -1,9 +1,15 @@
 (() => {
   "use strict";
 
-  const STORAGE_SETTINGS = "poe2arb_settings_v1";
-  const STORAGE_TRADES = "poe2arb_trades_v1";
-  const STORAGE_FEES = "poe2arb_custom_fees_v1";
+  // The test version is served from <site>/test/. It shares the live site's origin, so it
+  // needs its own storage keys, and it reads the live site's hourly market data.
+  const IS_TEST = location.pathname.includes("/test/");
+  const STORAGE_PREFIX = IS_TEST ? "poe2arb_test_" : "poe2arb_";
+  const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
+
+  const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
+  const STORAGE_TRADES = `${STORAGE_PREFIX}trades_v1`;
+  const STORAGE_FEES = `${STORAGE_PREFIX}custom_fees_v1`;
 
   const DEFAULT_SETTINGS = {
     goldBudget: 300000,
@@ -184,7 +190,7 @@
     ageEl.textContent = "Loading…";
     try {
       const qs = forceBust ? `?t=${Date.now()}` : "";
-      const resp = await fetch(`./data/opportunities.json${qs}`);
+      const resp = await fetch(`${DATA_URL}${qs}`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       marketData = await resp.json();
 
@@ -450,6 +456,9 @@
               ${qTag}
             </div>
             <div class="leg-depth-sub">
+              Items: ${fmtNum(leg.vol_give, 0)} ${esc(leg.from_short)}/h traded
+            </div>
+            <div class="leg-depth-sub">
               Book: ${fmtNum(leg.stock_give, 0)} ${esc(leg.from_short)} (~${fmtNum(leg.stock_give_div, 0)} Div) selling vs ${fmtNum(leg.stock_want, 0)} ${esc(leg.to_short)} (~${fmtNum(leg.stock_want_div, 0)} Div) buying
             </div>
           </div>`;
@@ -513,6 +522,17 @@
       </article>`;
   }
 
+  // Median items traded per hour over the last 24h. Divine is skipped: "Vol" already shows it.
+  function renderItemVolume(item) {
+    const parts = [
+      [item.base, item.hourly_vol_base],
+      [item.quote, item.hourly_vol_quote],
+    ]
+      .filter(([c, n]) => c.slug !== "divine" && n != null)
+      .map(([c, n]) => `<strong>${fmtNum(n, 0)} ${esc(c.short)}/h</strong>`);
+    return parts.length ? `<div class="item-vol">Items: ${parts.join(" ↔ ")}</div>` : "";
+  }
+
   function renderCard(item, idx) {
     const gm = computeCardGoldMetrics(item);
     if (item.mode === "loops") {
@@ -540,7 +560,10 @@
 
     const sparkHtml = `
       <div class="spark-row">
-        <span>Vol: <strong>${fmtNum(item.hourly_vol_div, 0)} Div/h</strong> (${item.hours_active_24h}/24h active)</span>
+        <div>
+          <div>Vol: <strong>${fmtNum(item.hourly_vol_div, 0)} Div/h</strong> (${item.hours_active_24h}/24h active)</div>
+          ${renderItemVolume(item)}
+        </div>
         ${renderSparkline(item.sparkline)}
       </div>`;
 
