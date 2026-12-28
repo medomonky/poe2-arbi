@@ -136,7 +136,7 @@
           </div>
         </div>
 
-        <div class="input-mode-row">
+        <div class="input-mode-row" id="wrap-rate-style">
           <span class="input-mode-lbl">Price Input Style:</span>
           <div class="mini-pills">
             <button class="mini-pill active" data-rate-style="ratio">Ange Ratio (X : Y)</button>
@@ -144,7 +144,7 @@
           </div>
         </div>
 
-        <!-- 2-WAY CALCULATOR SECTION (Round-Trip & Overnight) -->
+        <!-- ROUND-TRIP CALCULATOR SECTION -->
         <div id="calc-two-way">
           <div class="pair-select-grid">
             <label>
@@ -220,20 +220,6 @@
             </div>
           </div>
 
-          <div id="wrap-hit-rate" class="input-grid hidden">
-            <label>
-              <span>Overnight Direction</span>
-              <select id="calc-ov-dir">
-                <option value="buy_dip">Buy Dip (Trade Up — Low Gold)</option>
-                <option value="sell_spike">Sell Spike (Break Down — High Gold)</option>
-              </select>
-            </label>
-            <label>
-              <span>Hit Rate Used (<strong id="lbl-hit-rate">20%</strong>)</span>
-              <input type="range" id="calc-hit-rate" min="5" max="80" step="5" value="20" />
-            </label>
-          </div>
-
           <details class="fee-override">
             <summary>Gold fees per unit (<span id="lbl-fee-summary">—</span>)</summary>
             <div class="input-grid">
@@ -252,6 +238,32 @@
           <div id="calc-results" class="calc-results"></div>
 
           <button type="button" id="btn-log-from-calc" class="btn-primary full-width">+ Log This Order in My Trades</button>
+        </div>
+
+        <!-- OVERNIGHT CALCULATOR: same two boxes as the in-game exchange -->
+        <div id="calc-overnight" class="hidden">
+          <div class="ov-grid">
+            <div class="ov-box ov-buy">
+              <label class="ov-title" for="ov-buy-id">Buying</label>
+              <select id="ov-buy-id"></select>
+              <input type="number" id="ov-buy-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you want" />
+            </div>
+            <button type="button" id="ov-swap" class="swap-btn" title="Swap" aria-label="Swap buying and selling">⇄</button>
+            <div class="ov-box ov-sell">
+              <label class="ov-title" for="ov-sell-id">Selling</label>
+              <select id="ov-sell-id"></select>
+              <input type="number" id="ov-sell-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you give" />
+            </div>
+          </div>
+          <div class="ov-market">
+            <label for="ov-market">Normal price: 1 <span id="ov-market-one">Div</span> =</label>
+            <input type="number" id="ov-market" step="any" min="0" inputmode="decimal" />
+            <span id="ov-market-unit">Chaos</span>
+            <button type="button" id="ov-market-reset" class="btn-secondary btn-sm hidden">Use 24h</button>
+          </div>
+          <div class="hit-note ov-market-note" id="ov-market-note"></div>
+          <div id="ov-results" class="calc-results"></div>
+          <button type="button" id="btn-log-from-ov" class="btn-primary full-width">+ Log This Order in My Trades</button>
         </div>
 
         <!-- 3-LEG LOOP CALCULATOR SECTION -->

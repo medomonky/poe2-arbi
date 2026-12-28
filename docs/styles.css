@@ -1048,8 +1048,60 @@ input:focus, select:focus {
   accent-color: var(--gold);
 }
 
-#btn-fix-size {
-  margin-top: 10px;
+/* OVERNIGHT CALCULATOR: Buying / Selling boxes like the game */
+.ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ov-box {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.ov-title {
+  display: block;
+  margin-bottom: 6px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ov-buy .ov-title { color: var(--green); }
+.ov-sell .ov-title { color: var(--amber); }
+
+.ov-box select,
+.ov-box input {
+  width: 100%;
+  min-width: 0;
+}
+
+.ov-box input {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ov-market {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.ov-market input {
+  width: 92px;
+}
+
+.ov-market-note {
+  margin-bottom: 12px;
 }
 
 /* LIVE / TEST SWITCH IN SETTINGS */
