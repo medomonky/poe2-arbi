@@ -59,6 +59,16 @@ jobs:
         run: |
           python scripts/fetch_and_score.py --hours "$HOURS" --delay 0.08 $SKIP_FLAG
 
+      # Publish the app from the "test" branch at <site>/test/, next to the live app.
+      # If the branch is missing or this step fails, the live app still deploys as normal.
+      - name: Add test version at /test/
+        if: github.event_name != 'schedule' || steps.fetch.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          git fetch --depth 1 origin test
+          mkdir -p docs/test
+          git archive FETCH_HEAD:docs | tar -x -C docs/test
+
       - name: Upload PWA artifact
         if: github.event_name != 'schedule' || steps.fetch.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v3
