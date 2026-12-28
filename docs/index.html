@@ -133,15 +133,16 @@
           </div>
 
           <div id="calc-ref-bar" class="ref-bar">Reference 24h VWAP: —</div>
+          <div id="calc-game-hint" class="game-hint"></div>
 
           <!-- Decimal inputs -->
           <div id="two-way-decimal" class="input-grid hidden">
             <label>
-              <span id="lbl-bid">Buy Bid (Ange's highest buyer)</span>
+              <span id="lbl-bid">Competing Trades, top row (your buy price)</span>
               <input type="number" id="calc-bid" step="any" min="0" inputmode="decimal" placeholder="e.g. 20.2" />
             </label>
             <label id="wrap-ask">
-              <span id="lbl-ask">Sell Ask (Ange's lowest seller)</span>
+              <span id="lbl-ask">Available Trades, top row (your sell price)</span>
               <input type="number" id="calc-ask" step="any" min="0" inputmode="decimal" placeholder="e.g. 21.4" />
             </label>
           </div>
@@ -150,28 +151,28 @@
           <div id="two-way-ratio" class="ratio-stack">
             <div class="ratio-box">
               <div class="ratio-head">
-                <span id="lbl-ratio-bid">Buy Bid (Ange's highest buyer)</span>
+                <span id="lbl-ratio-bid">Competing Trades, top row (your buy price)</span>
                 <small id="sub-ratio-bid" class="ratio-sub">—</small>
               </div>
               <div class="ratio-pair">
-                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
-                <span class="ratio-colon">:</span>
                 <input type="number" id="calc-bid-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
                 <span class="ratio-unit" id="ru-bid-b">Div</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
               </div>
             </div>
             <div class="ratio-box">
               <div class="ratio-head">
-                <span id="lbl-ratio-ask">Sell Ask (Ange's lowest seller)</span>
+                <span id="lbl-ratio-ask">Available Trades, top row (your sell price)</span>
                 <small id="sub-ratio-ask" class="ratio-sub">—</small>
               </div>
               <div class="ratio-pair">
-                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
-                <span class="ratio-colon">:</span>
                 <input type="number" id="calc-ask-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
                 <span class="ratio-unit" id="ru-ask-b">Div</span>
+                <span class="ratio-colon">:</span>
+                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
+                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
               </div>
             </div>
           </div>
@@ -339,6 +340,7 @@
           Settings and custom Gold fees are stored privately on your device in <code>localStorage</code>.
           Data refreshes automatically shortly after each UTC hour via GitHub Actions from GGG's public PoE 2 Currency Exchange feed.
         </div>
+        <a id="link-other-version" class="version-link" href="test/">Open test version →</a>
         <button type="button" id="btn-save-settings" class="btn-primary full-width">Save Settings</button>
       </div>
     </div>

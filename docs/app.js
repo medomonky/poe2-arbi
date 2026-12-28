@@ -801,6 +801,8 @@
     document.getElementById("ru-bid-b").textContent = baseC.short;
     document.getElementById("ru-ask-q").textContent = quoteC.short;
     document.getElementById("ru-ask-b").textContent = baseC.short;
+    document.getElementById("calc-game-hint").innerHTML =
+      `In game, set <strong>Buying = ${esc(baseC.name)}</strong> and <strong>Selling = ${esc(quoteC.name)}</strong>. Both ratios are then on that one screen.`;
 
     const bf = getEffectiveFee(baseId);
     const qf = getEffectiveFee(quoteId);
@@ -818,7 +820,7 @@
         setTwoWayRates(fmtInputRate(refRate * (1 - spread)), 1, fmtInputRate(refRate * (1 + spread)), 1);
       }
     } else {
-      refEl.textContent = "No 24h reference rate — enter live in-game Bid and Ask below.";
+      refEl.textContent = "No 24h reference rate — enter the live in-game ratios below.";
     }
     recalcLive();
   }
@@ -874,9 +876,10 @@
     document.getElementById("calc-two-way").classList.toggle("hidden", isLoop);
     document.getElementById("calc-loop").classList.toggle("hidden", !isLoop);
     document.getElementById("wrap-hit-rate").classList.toggle("hidden", !isOv);
+    document.getElementById("calc-game-hint").classList.toggle("hidden", isOv);
 
-    const bidLabel = isOv ? "Limit Order Price (your overnight target)" : "Buy Bid (Ange's highest buyer)";
-    const askLabel = isOv ? "Expected Exit Price (normal market rate)" : "Sell Ask (Ange's lowest seller)";
+    const bidLabel = isOv ? "Limit Order Price (your overnight target)" : "Competing Trades, top row (your buy price)";
+    const askLabel = isOv ? "Expected Exit Price (normal market rate)" : "Available Trades, top row (your sell price)";
     document.getElementById("lbl-bid").textContent = bidLabel;
     document.getElementById("lbl-ask").textContent = askLabel;
     document.getElementById("lbl-ratio-bid").textContent = bidLabel;
@@ -939,11 +942,11 @@
     const resEl = document.getElementById("calc-results");
     const st = computeCalcState();
     if (!st) {
-      resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter valid Bid &amp; Ask rates.</div>`;
+      resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter both in-game ratios.</div>`;
       return;
     }
 
-    const { baseC, quoteC, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv, dir, hitRate } = st;
+    const { baseC, quoteC, bid, ask, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv, dir, hitRate } = st;
 
     if (calcMode === "roundtrip") {
       const profitQuote = qSell - qBuy;
@@ -962,9 +965,12 @@
         goldSell > goldBuy * 5
           ? `<div class="warn-box">⚠ Breaking down into ${esc(quoteC.short)} costs <strong>${fmtNum(goldSell / Math.max(goldBuy, 1), 0)}× more Gold</strong> than trading up (${fmtGold(goldSell)} vs ${fmtGold(goldBuy)}). Consider pairing with Chaos or Divine instead.</div>`
           : "";
+      // Competing is always below Available when Buying = base, so the reverse means a mix-up.
       const lossWarn =
-        profitQuote <= 0
-          ? `<div class="warn-box">⚠ At integer quantities (${qBuy} buy vs ${qSell} sell), this spread does not beat rounding. Minimum Ask to profit: <strong>${fmtNum(breakevenAsk, 3)}</strong> (or increase Order Size).</div>`
+        bid > ask
+          ? `<div class="warn-box">⚠ These look swapped: Competing should be lower than Available. Check that Buying is set to ${esc(baseC.name)} in game.</div>`
+          : profitQuote <= 0
+          ? `<div class="warn-box">⚠ At integer quantities (${qBuy} buy vs ${qSell} sell), this spread does not beat rounding. Minimum sell ratio to profit: <strong>1 : ${fmtNum(breakevenAsk, 3)}</strong> (or increase Order Size).</div>`
           : "";
 
       resEl.innerHTML = `
@@ -1765,6 +1771,10 @@
       e.target.value = "";
     });
   }
+
+  const otherVersion = document.getElementById("link-other-version");
+  otherVersion.href = IS_TEST ? "../" : "test/";
+  otherVersion.textContent = IS_TEST ? "Open live version →" : "Open test version →";
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
