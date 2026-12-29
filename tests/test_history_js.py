@@ -101,6 +101,57 @@ class TestHistoryJs(unittest.TestCase):
         self.assertAlmostEqual(custom_r["dev"], 0.20, places=5)
         self.assertEqual(custom_r["touched"], custom_r["total"])
 
+    def check_loop(self, history, payload):
+        script = (
+            f"const H=require({json.dumps(str(ROOT / 'docs' / 'history.js'))});"
+            "const {history,payload}=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+            "console.log(JSON.stringify(H.checkLoop(history,payload)))"
+        )
+        out = subprocess.run(
+            ["node", "-e", script], input=json.dumps({"history": history, "payload": payload}),
+            capture_output=True, text=True, check=True,
+        )
+        return json.loads(out.stdout)
+
+    def test_loop_sequential_ordering_vs_simultaneous(self):
+        # Construct 100 hours where inside every 8h block:
+        #   Leg 1 (a->b) spikes ONLY at hour offset 5 (late in block)
+        #   Leg 2 (b->c) spikes ONLY at hour offset 2 (earlier in block!)
+        #   Leg 3 (c->a) spikes ONLY at hour offset 6
+        # Simultaneous should hit EVERY block (all 3 occur in the block),
+        # while Sequential (t1 <= t2 <= t3) must be 0 because Leg 2 happened BEFORE Leg 1!
+        base_ts = 1000 * 3600
+        # Canonical pairs: a|b, b|c, a|c (note c->a is inverted a|c!)
+        ab, bc, ac = [], [], []
+        for h in range(100):
+            ts = base_ts + h * 3600
+            off = h % 8
+            # a->b: normal 10, spikes to 12 at off==5
+            ab.append([ts, 10.0, 9.8, 12.0 if off == 5 else 10.2, 500, 5000, 0, 0, 0, 0])
+            # b->c: normal 2, spikes to 2.5 at off==2
+            bc.append([ts, 2.0, 1.9, 2.5 if off == 2 else 2.05, 5000, 10000, 0, 0, 0, 0])
+            # a|c (so c->a is 1/p_min!): normal a->c is 20 (c->a=0.05), dip p_min=16 at off==6 => c->a best=0.0625
+            ac.append([ts, 20.0, 16.0 if off == 6 else 19.6, 20.4, 500, 10000, 0, 0, 0, 0])
+
+        history = {"latest_hour_ts": base_ts + 99 * 3600, "pairs": {"a|b": ab, "b|c": bc, "a|c": ac}}
+        legs = [
+            {"fromId": "a", "toId": "b", "giveQty": 10, "wantQty": 115},   # 11.5 (needs spike at off 5)
+            {"fromId": "b", "toId": "c", "giveQty": 100, "wantQty": 240},  # 2.4  (needs spike at off 2)
+            {"fromId": "c", "toId": "a", "giveQty": 160, "wantQty": 10},   # 0.0625 (needs dip at off 6)
+        ]
+        sim = self.check_loop(history, {"legs": legs, "sequential": False})
+        seq = self.check_loop(history, {"legs": legs, "sequential": True})
+
+        self.assertIsNotNone(sim)
+        self.assertIsNotNone(seq)
+        # Each individual leg hits every block via spike (touchPct == 100), never via avg (avgPct == 0)
+        for leg_stat in sim["legs"]:
+            self.assertEqual(leg_stat["touchPct"], 100)
+            self.assertEqual(leg_stat["avgPct"], 0)
+        # Simultaneous hits all blocks; Sequential hits 0 because t2 (off 2) < t1 (off 5)
+        self.assertEqual(sim["total"]["touchPct"], 100)
+        self.assertEqual(seq["total"]["touchPct"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

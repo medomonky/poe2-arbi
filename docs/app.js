@@ -197,7 +197,7 @@
       }
 
       updateHeader();
-      if (calcMode === "overnight") loadPriceHistory();
+      if (calcMode === "overnight" || calcMode === "loop") loadPriceHistory();
       populateCalculatorSelects();
       renderOpportunities();
       recalcLive();
@@ -913,8 +913,10 @@
     if (isOv) {
       loadPriceHistory();
       recalcOvernight();
-    } else if (isLoop) recalcLoop();
-    else recalcLive();
+    } else if (isLoop) {
+      loadPriceHistory();
+      recalcLoop();
+    } else recalcLive();
   }
 
   async function loadPriceHistory() {
@@ -931,6 +933,7 @@
       historyStatus = priceHistory ? "ready" : "error";
     }
     recalcOvernight();
+    recalcLoop();
   }
 
   // ---------- Overnight calculator ----------
@@ -1400,8 +1403,23 @@
     });
 
     if (!(q0 >= 1 && q1 >= 1 && q2 >= 1 && q3 >= 1)) {
+      [0, 1, 2].forEach((i) => {
+        const el = document.getElementById(`loop-step-prob-${i}`);
+        if (el) el.classList.add("hidden");
+      });
       return { error: "Enter whole amounts for all 3 steps." };
     }
+
+    const loopCheck =
+      priceHistory &&
+      Poe2History.checkLoop(priceHistory, {
+        legs: [
+          { fromId: ids[0], toId: ids[1], giveQty: q0, wantQty: q1 },
+          { fromId: ids[1], toId: ids[2], giveQty: q1, wantQty: q2 },
+          { fromId: ids[2], toId: ids[0], giveQty: q2, wantQty: q3 },
+        ],
+        sequential: loopExec === "sequential",
+      });
 
     const goldTotal = goldLegs[0] + goldLegs[1] + goldLegs[2];
     const remainingGold = goldLegs[1] + goldLegs[2];
@@ -1459,7 +1477,76 @@
       staleLegs,
       hasMidB,
       unwind,
+      loopCheck,
     };
+  }
+
+  function fmtProbRange(stat) {
+    if (!stat) return "—";
+    return stat.avgPct === stat.touchPct
+      ? `${stat.avgPct}%`
+      : `${stat.avgPct}–${stat.touchPct}%`;
+  }
+
+  function probClass(stat) {
+    if (!stat) return "warn";
+    if (stat.avgPct >= 40) return "pos";
+    if (stat.touchPct >= 25) return "warn";
+    return "bad";
+  }
+
+  function renderLoopProbBox(loopCheck, cs) {
+    if (!loopCheck) {
+      const msg =
+        historyStatus === "loading" || historyStatus === "idle"
+          ? "Loading 7 days of price history for loop probability…"
+          : historyStatus === "error"
+          ? "Couldn't load price history, so loop probability isn't available."
+          : "Not enough shared 7-day history across all 3 pairs to estimate loop probability.";
+      return `<div class="hit-box"><div class="hit-note">${msg}</div></div>`;
+    }
+
+    const t = loopCheck.total;
+    const tCls = probClass(t);
+    const modeLbl = loopCheck.sequential ? "Whole loop (1 → 2 → 3)" : "Whole loop (All 3 at once)";
+    let verdict;
+    if (t.touched === 0) {
+      verdict = "All 3 steps never lined up together this week. Very unlikely to complete.";
+    } else if (t.avgReached === 0) {
+      verdict = "Only completed when brief price spikes lined up — hourly averages never did. Treat as a long shot.";
+    } else if (t.avgPct < 25) {
+      verdict = "Completed on average prices a few times this week. Possible with patience, not guaranteed.";
+    } else {
+      verdict = "Completed regularly on average prices across 8-hour blocks this week.";
+    }
+
+    const countsStr =
+      t.avgReached === t.touched
+        ? `${t.avgReached} / ${t.total} blocks`
+        : `${t.avgReached} avg · ${t.touched} spike / ${t.total} blocks`;
+    const sampleNote = loopCheck.lowSample ? ` · Low sample (${t.total} blocks)` : "";
+
+    const legCells = loopCheck.legs
+      .map((lg, i) => {
+        const cls = probClass(lg);
+        return `<div class="loop-prob-leg">
+          <span>Step ${i + 1} (${esc(cs[i].short)}→${esc(cs[(i + 1) % 3].short)})</span>
+          <strong class="${cls}">${fmtProbRange(lg)}</strong>
+          <span>${lg.avgReached}/${lg.touched} of ${lg.total}</span>
+        </div>`;
+      })
+      .join("");
+
+    return `
+      <div class="hit-box">
+        <div class="hit-row">
+          <span>${modeLbl}</span>
+          <strong class="${tCls}">${fmtProbRange(t)}</strong>
+        </div>
+        <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days · avg–spike range)</div>
+        <div class="loop-prob-legs">${legCells}</div>
+        <div class="hit-verdict">${verdict}</div>
+      </div>`;
   }
 
   function recalcLoop() {
@@ -1469,20 +1556,33 @@
     const midEl = document.getElementById("loop-mid-result");
     const st = computeLoopState();
     if (!st) {
+      [0, 1, 2].forEach((i) => document.getElementById(`loop-step-prob-${i}`)?.classList.add("hidden"));
       resEl.innerHTML = `<div class="empty-state">Pick 3 currencies to calculate a 3-leg loop.</div>`;
       beEl.textContent = "";
       midEl.innerHTML = "";
       return;
     }
     if (st.error) {
+      [0, 1, 2].forEach((i) => document.getElementById(`loop-step-prob-${i}`)?.classList.add("hidden"));
       resEl.innerHTML = `<div class="empty-state">${esc(st.error)}</div>`;
       beEl.textContent = "";
       midEl.innerHTML = "";
       return;
     }
 
-    const { cs, fees, q0, q1, q2, q3, goldTotal, profitA, pct, profitDiv, profitChaos, chaosPer1k, breakEvenA, floorTargetA, simCostDiv, staleLegs, hasMidB, unwind } = st;
+    const { cs, fees, q0, q1, q2, q3, goldTotal, profitA, pct, profitDiv, profitChaos, chaosPer1k, breakEvenA, floorTargetA, simCostDiv, staleLegs, hasMidB, unwind, loopCheck } = st;
     const [c0, c1, c2] = cs;
+    [0, 1, 2].forEach((i) => {
+      const pill = document.getElementById(`loop-step-prob-${i}`);
+      if (!pill) return;
+      if (loopCheck && loopCheck.legs[i]) {
+        const lg = loopCheck.legs[i];
+        pill.textContent = fmtProbRange(lg);
+        pill.className = `loop-prob-pill ${probClass(lg)}`;
+      } else {
+        pill.className = "loop-prob-pill hidden";
+      }
+    });
     const allVer = fees.every((f) => f.verified);
     const fitsGold = goldTotal <= settings.goldBudget;
     const isGo = profitA > 0 && profitChaos >= settings.minLoopProfitChaos && fitsGold;
@@ -1518,6 +1618,7 @@
           <span class="metric-val gold">${fmtGold(goldTotal, allVer)} (${fmtNum(chaosPer1k, 2)}c/1k)</span>
         </div>
       </div>
+      ${renderLoopProbBox(loopCheck, cs)}
       ${simNote}${staleBox}`;
 
     beEl.textContent = `Step 3 needs at least ${fmtNum(breakEvenA, 0)} ${c0.short} to profit (${fmtNum(floorTargetA, 0)} ${c0.short} to clear +${settings.minLoopProfitChaos}c).`;

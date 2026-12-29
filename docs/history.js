@@ -106,7 +106,155 @@ const Poe2History = (() => {
     return { touched, avgReached, total, dev, median: med, lowerBound: wilsonLowerBound(touched, total) };
   }
 
-  return { checkOrder };
+  /**
+   * Hourly rows oriented strictly as fromId -> toId:
+   *   avg:      hourly VWAP of toId received per 1 fromId given
+   *   best:     best rate traded in that hour (most toId per 1 fromId)
+   *   volFrom:  hourly volume of fromId traded
+   */
+  function getDirectedRows(pairs, fromId, toId) {
+    const inverted = fromId > toId;
+    const raw = pairs[inverted ? `${toId}|${fromId}` : `${fromId}|${toId}`];
+    if (!raw) return [];
+    return raw
+      .map((r) =>
+        inverted
+          ? { ts: r[0], avg: 1 / r[1], best: 1 / r[2], volFrom: r[5] }
+          : { ts: r[0], avg: r[1], best: r[3], volFrom: r[4] }
+      )
+      .sort((a, b) => a.ts - b.ts);
+  }
+
+  function priorMedianBefore(rows, cutoffTs) {
+    const before = rows.filter((r) => r.ts < cutoffTs);
+    if (!before.length) return null;
+    let prior = before.filter((r) => r.ts >= cutoffTs - 24 * HOUR);
+    if (prior.length < 3) prior = before.slice(-24);
+    return prior.length ? median(prior.map((r) => r.avg)) : null;
+  }
+
+  /**
+   * Evaluate fill probability for each leg and jointly for the whole 3-leg loop
+   * across aligned 8-hour blocks over the 7-day history.
+   *   legs: [{ fromId, toId, giveQty, wantQty }, ...] (length 3)
+   *   sequential: true => requires ordered hits t1 <= t2 <= t3 inside the 8h block
+   *               false => requires all 3 legs to hit within the same 8h block
+   */
+  function checkLoop(history, { legs, sequential = true }) {
+    if (!history || !Array.isArray(legs) || legs.length !== 3) return null;
+    const pairs = history.pairs || {};
+    const legData = legs.map((leg) => {
+      const rows = getDirectedRows(pairs, leg.fromId, leg.toId);
+      if (rows.length < 6 || !(leg.giveQty >= 1) || !(leg.wantQty >= 1)) return null;
+      const recent = rows.filter((r) => r.ts > history.latest_hour_ts - 24 * HOUR);
+      if (recent.length < 4) return null;
+      const todayMed = median(recent.map((r) => r.avg));
+      if (!(todayMed > 0)) return null;
+      const factor = (leg.wantQty / leg.giveQty) / todayMed;
+      const byTs = new Map(rows.map((r) => [r.ts, r]));
+      return { leg, rows, byTs, todayMed, factor };
+    });
+
+    if (legData.some((d) => !d)) return null;
+
+    // Build shared 8-hour block boundaries spanning the common timeline (after 12h anchor warm-up)
+    const minTs = Math.max(...legData.map((d) => d.rows[0].ts));
+    const maxTs = Math.min(...legData.map((d) => d.rows[d.rows.length - 1].ts));
+    const totalSpanHrs = Math.floor((maxTs - minTs) / HOUR) + 1;
+    if (totalSpanHrs < 16) return null;
+
+    const warmupHrs = Math.min(12, Math.max(3, Math.floor(totalSpanHrs / 6)));
+    const startTs = minTs + warmupHrs * HOUR;
+    const numBlocks = Math.floor((maxTs - startTs) / (WINDOW_HOURS * HOUR)) + 1;
+
+    const perLeg = [0, 1, 2].map(() => ({ touched: 0, avgReached: 0, total: 0 }));
+    let loopTouched = 0;
+    let loopAvg = 0;
+    let loopTotal = 0;
+
+    for (let b = 0; b < numBlocks; b++) {
+      const bStart = startTs + b * WINDOW_HOURS * HOUR;
+      const bEnd = bStart + WINDOW_HOURS * HOUR;
+
+      // Freeze all 3 anchors strictly before the block starts (no look-ahead)
+      const anchors = legData.map((d) => priorMedianBefore(d.rows, bStart));
+      if (anchors.some((a) => !a || !(a > 0))) continue;
+
+      const blockHours = [];
+      for (let t = bStart; t < bEnd; t += HOUR) blockHours.push(t);
+
+      // Collect per-leg qualifying hit timestamps inside this 8h block
+      const avgHits = [[], [], []];
+      const touchHits = [[], [], []];
+      let allHaveData = true;
+
+      for (let i = 0; i < 3; i++) {
+        const d = legData[i];
+        const target = anchors[i] * d.factor;
+        const eps = target * 1e-7;
+        let seenHour = false;
+        for (const t of blockHours) {
+          const row = d.byTs.get(t);
+          if (!row) continue;
+          seenHour = true;
+          if (row.volFrom < d.leg.giveQty) continue;
+          if (row.best >= target - eps) touchHits[i].push(t);
+          if (row.avg >= target - eps) avgHits[i].push(t);
+        }
+        if (seenHour) {
+          perLeg[i].total += 1;
+          if (touchHits[i].length) perLeg[i].touched += 1;
+          if (avgHits[i].length) perLeg[i].avgReached += 1;
+        } else {
+          allHaveData = false;
+        }
+      }
+
+      if (!allHaveData) continue;
+      loopTotal += 1;
+
+      const hitsJointly = (arrs) => {
+        if (!sequential) {
+          return arrs[0].length > 0 && arrs[1].length > 0 && arrs[2].length > 0;
+        }
+        // Greedy ordered scan: earliest t1, then earliest t2 >= t1, then earliest t3 >= t2
+        if (!arrs[0].length) return false;
+        const t1 = arrs[0][0];
+        const t2 = arrs[1].find((t) => t >= t1);
+        if (t2 === undefined) return false;
+        return arrs[2].some((t) => t >= t2);
+      };
+
+      if (hitsJointly(touchHits)) loopTouched += 1;
+      if (hitsJointly(avgHits)) loopAvg += 1;
+    }
+
+    if (loopTotal < 4) return null;
+
+    const toPct = (hits, total) => (total > 0 ? Math.round((hits / total) * 100) : 0);
+    return {
+      sequential,
+      lowSample: loopTotal < 10,
+      legs: perLeg.map((s, i) => ({
+        touched: s.touched,
+        avgReached: s.avgReached,
+        total: s.total,
+        avgPct: toPct(s.avgReached, s.total),
+        touchPct: toPct(s.touched, s.total),
+        factor: legData[i].factor,
+      })),
+      total: {
+        touched: loopTouched,
+        avgReached: loopAvg,
+        total: loopTotal,
+        avgPct: toPct(loopAvg, loopTotal),
+        touchPct: toPct(loopTouched, loopTotal),
+        lowerBoundPct: Math.round(wilsonLowerBound(loopAvg, loopTotal) * 100),
+      },
+    };
+  }
+
+  return { checkOrder, checkLoop };
 })();
 
 if (typeof module !== "undefined") module.exports = Poe2History;
