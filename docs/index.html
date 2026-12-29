@@ -262,6 +262,18 @@
             <button type="button" id="ov-market-reset" class="btn-secondary btn-sm hidden">Use 24h</button>
           </div>
           <div class="hit-note ov-market-note" id="ov-market-note"></div>
+          <details class="fee-override">
+            <summary>Gold fee per unit (<span id="ov-fee-summary">—</span>)</summary>
+            <div class="input-grid">
+              <label>
+                <span id="lbl-ov-fee-buy">Buying Gold / unit</span>
+                <input type="number" id="ov-fee-buy" min="0" step="10" inputmode="numeric" />
+              </label>
+              <div style="display:flex;align-items:flex-end;">
+                <button type="button" id="btn-save-ov-fee" class="btn-secondary btn-sm full-width">Save Gold fee</button>
+              </div>
+            </div>
+          </details>
           <div id="ov-results" class="calc-results"></div>
           <button type="button" id="btn-log-from-ov" class="btn-primary full-width">+ Log This Order in My Trades</button>
         </div>

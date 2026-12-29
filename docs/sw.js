@@ -1,15 +1,15 @@
 // Live and test (/test/) versions share one origin, so each only touches its own caches.
 const IS_TEST = self.registration.scope.includes("/test/");
 const CACHE_PREFIX = IS_TEST ? "poe2-arb-test-" : "poe2-arb-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v6`;
+const CACHE_NAME = `${CACHE_PREFIX}v7`;
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./history.js",
   "./app.js",
-  "./manifest.json",
-  "./icon.svg"
+  IS_TEST ? "./manifest.test.json" : "./manifest.json",
+  IS_TEST ? "./icon.test.svg" : "./icon.svg"
 ];
 
 self.addEventListener("install", (event) => {

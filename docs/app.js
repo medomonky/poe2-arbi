@@ -846,9 +846,11 @@
     const now = read();
     const [base, quote, bidB, bidQ, askB, askQ, qty] = now;
     const undo = roundTripBeforeSwap && roundTripBeforeSwap.after.join() === now.join();
+    const conv = (Number(qty) * Number(bidQ)) / Number(bidB);
+    const nextQty = Number.isFinite(conv) && conv > 0 ? Math.max(1, Math.round(conv)) : 1;
     const next = undo
       ? roundTripBeforeSwap.before
-      : [quote, base, askQ, askB, bidQ, bidB, Math.max(1, Math.round((qty * bidQ) / bidB) || 1)];
+      : [quote, base, askQ, askB, bidQ, bidB, nextQty];
     ids.forEach((id, i) => { document.getElementById(id).value = next[i]; });
     setTwoWayRates(next[3], next[2], next[5], next[4]);
     syncCalculatorRef(false);
@@ -941,10 +943,14 @@
 
   // ---------- Overnight calculator ----------
   // [pricier, cheaper] of the two items, so prices read "1 Divine = 20 Chaos".
+  // Ties break deterministically by currency ID so swapping never flips which item is "pricier".
   function ovByValue() {
     const buy = currenciesById.get(ov.buyId);
     const sell = currenciesById.get(ov.sellId);
-    return (buy?.div_value || 0) >= (sell?.div_value || 0) ? [buy, sell] : [sell, buy];
+    const bv = buy?.div_value || 0;
+    const sv = sell?.div_value || 0;
+    if (bv !== sv) return bv > sv ? [buy, sell] : [sell, buy];
+    return (buy?.id || "") <= (sell?.id || "") ? [buy, sell] : [sell, buy];
   }
 
   /** How many of the item you're buying the market normally gives for sellQty. */
@@ -993,13 +999,20 @@
 
   function renderOvernightInputs() {
     const [pricier, cheaper] = ovByValue();
+    const buy = currenciesById.get(ov.buyId);
     document.getElementById("ov-buy-id").value = ov.buyId;
     document.getElementById("ov-sell-id").value = ov.sellId;
     document.getElementById("ov-buy-qty").value = ov.buyQty || "";
     document.getElementById("ov-sell-qty").value = ov.sellQty || "";
     document.getElementById("ov-market").value = ov.marketManual ? ov.market : fmtInputRate(ov.market);
-    document.getElementById("ov-market-one").textContent = pricier.short;
-    document.getElementById("ov-market-unit").textContent = cheaper.short;
+    document.getElementById("ov-market-one").textContent = pricier ? pricier.short : "—";
+    document.getElementById("ov-market-unit").textContent = cheaper ? cheaper.short : "—";
+    if (buy) {
+      const bf = getEffectiveFee(buy.id);
+      document.getElementById("lbl-ov-fee-buy").textContent = `${buy.short} Gold / unit`;
+      document.getElementById("ov-fee-buy").value = bf.fee;
+      document.getElementById("ov-fee-summary").textContent = `${buy.short}: ${fmtGold(bf.fee, bf.verified)}`;
+    }
     recalcOvernight();
   }
 
@@ -1022,8 +1035,11 @@
         quoteQty: buyingPricier ? ov.sellQty : ov.buyQty,
         minVolume: baseQty,
         direction: buyingPricier ? "buy_dip" : "sell_spike",
+        currentPrice: ov.marketManual ? ov.market : undefined,
       });
-    const fee = getEffectiveFee(buy.id);
+    const feeInput = parseInt(document.getElementById("ov-fee-buy").value, 10);
+    const eff = getEffectiveFee(buy.id);
+    const feeVal = Number.isFinite(feeInput) && feeInput >= 0 ? feeInput : eff.fee;
     return {
       buy,
       sell,
@@ -1031,8 +1047,8 @@
       gain,
       gainPct: (gain / normal) * 100,
       gainDiv: gain * (buy.div_value || 0),
-      gold: ov.buyQty * fee.fee,
-      goldVerified: fee.verified,
+      gold: ov.buyQty * feeVal,
+      goldVerified: feeVal === eff.fee ? eff.verified : true,
       check,
     };
   }
@@ -1126,9 +1142,27 @@
       ov.buyQty = Math.floor(parseFloat(e.target.value) || 0);
       recalcOvernight();
     });
+    $("ov-buy-qty").addEventListener("blur", (e) => {
+      e.target.value = ov.buyQty >= 1 ? String(ov.buyQty) : "";
+    });
     $("ov-sell-qty").addEventListener("input", (e) => {
       ov.sellQty = Math.floor(parseFloat(e.target.value) || 0);
       recalcOvernight();
+    });
+    $("ov-sell-qty").addEventListener("blur", (e) => {
+      e.target.value = ov.sellQty >= 1 ? String(ov.sellQty) : "";
+    });
+    $("ov-fee-buy").addEventListener("input", recalcOvernight);
+    $("btn-save-ov-fee").addEventListener("click", () => {
+      const fb = parseInt($("ov-fee-buy").value, 10);
+      if (ov.buyId && fb > 0) {
+        customFees[ov.buyId] = fb;
+        saveJson(STORAGE_FEES, customFees);
+        renderOvernightInputs();
+        syncCalculatorRef(false);
+        renderOpportunities();
+        recalcLoop();
+      }
     });
     $("ov-market").addEventListener("input", (e) => {
       ov.market = parseFloat(e.target.value) || 0;
@@ -1837,6 +1871,7 @@
       closeSettings();
       renderOpportunities();
       recalcLive();
+      recalcOvernight();
       recalcLoop();
       renderTrades();
     });
@@ -1894,6 +1929,7 @@
       if (fq > 0) customFees[quoteId] = fq;
       saveJson(STORAGE_FEES, customFees);
       syncCalculatorRef(false);
+      renderOvernightInputs();
       renderOpportunities();
       recalcLoop();
     });

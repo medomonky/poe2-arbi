@@ -66,7 +66,7 @@ const Poe2History = (() => {
    * Compares by distance from the 24h median, so an old price level doesn't distort it.
    * Returns null when there isn't enough history.
    */
-  function checkOrder(history, { baseId, quoteId, baseQty, quoteQty, minVolume, direction }) {
+  function checkOrder(history, { baseId, quoteId, baseQty, quoteQty, minVolume, direction, currentPrice }) {
     const rows = getRows(history.pairs || {}, baseId, quoteId);
     if (rows.length < 6) return null;
     const recent = rows.filter((r) => r.ts > history.latest_hour_ts - 24 * HOUR);
@@ -74,15 +74,19 @@ const Poe2History = (() => {
 
     const isBuy = direction === "buy_dip";
     const med = median(recent.map((r) => r.avg));
+    const hasCustom = Number.isFinite(currentPrice) && currentPrice > 0;
+    const refPrice = hasCustom ? currentPrice : med;
     const sign = isBuy ? -1 : 1;
-    let dev = sign * (quoteQty / baseQty / med - 1);
-    // Card orders are rounded to whole items: use the exact step they came from.
-    // Orders that round to less than one item never came from a card, so they don't count.
-    const round = isBuy ? Math.floor : Math.ceil;
-    // Like the scorer, skip steps too small to matter at this order size.
-    const minStep = 1.5 / Math.max(1, Math.round(baseQty * med));
-    const step = SCORER_DEVS.find((d) => d > minStep && round(baseQty * med * (1 + sign * d)) === quoteQty);
-    if (step) dev = step;
+    let dev = sign * (quoteQty / baseQty / refPrice - 1);
+    if (!hasCustom) {
+      // Card orders are rounded to whole items: use the exact step they came from.
+      // Orders that round to less than one item never came from a card, so they don't count.
+      const round = isBuy ? Math.floor : Math.ceil;
+      // Like the scorer, skip steps too small to matter at this order size.
+      const minStep = 1.5 / Math.max(1, Math.round(baseQty * med));
+      const step = SCORER_DEVS.find((d) => d > minStep && round(baseQty * med * (1 + sign * d)) === quoteQty);
+      if (step) dev = step;
+    }
 
     let touched = 0;
     let avgReached = 0;

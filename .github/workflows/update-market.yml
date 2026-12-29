@@ -12,7 +12,7 @@ on:
         required: false
         default: "168"
   push:
-    branches: ["main"]
+    branches: ["main", "test"]
     paths:
       - "docs/**"
       - "data/**"
@@ -35,8 +35,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      # Always check out main for the live site root (/); origin/test is layered into /test/ below.
+      - name: Checkout main repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5

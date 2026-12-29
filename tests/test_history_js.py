@@ -4,12 +4,15 @@ import json
 import random
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
-from scripts.scoring import normalize_market_row, score_all_modes
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.scoring import normalize_market_row, score_all_modes
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js not installed")
@@ -84,6 +87,19 @@ class TestHistoryJs(unittest.TestCase):
         [r] = self.check({"latest_hour_ts": rows[-1][0], "pairs": {"a|b": rows}}, [
             {"baseId": "a", "quoteId": "b", "baseQty": 3, "quoteQty": 1, "minVolume": 3, "direction": "buy_dip"}])
         self.assertLess(r["dev"], 0)
+
+    def test_custom_current_price_anchors_deviation(self):
+        # 24h median is 20, but user enters live currentPrice = 25 and bids 20 (a 20% dip vs live price).
+        rows = [[1000 * 3600 + h * 3600, 20.0, 15.0 if h % 8 == 0 else 19.5, 21.0, 100, 2000, 0, 0, 0, 0]
+                for h in range(100)]
+        history = {"latest_hour_ts": rows[-1][0], "pairs": {"a|b": rows}}
+        [default_r, custom_r] = self.check(history, [
+            {"baseId": "a", "quoteId": "b", "baseQty": 1, "quoteQty": 20, "minVolume": 1, "direction": "buy_dip"},
+            {"baseId": "a", "quoteId": "b", "baseQty": 1, "quoteQty": 20, "minVolume": 1, "direction": "buy_dip", "currentPrice": 25},
+        ])
+        self.assertAlmostEqual(default_r["dev"], 0.0, places=5)
+        self.assertAlmostEqual(custom_r["dev"], 0.20, places=5)
+        self.assertEqual(custom_r["touched"], custom_r["total"])
 
 
 if __name__ == "__main__":
