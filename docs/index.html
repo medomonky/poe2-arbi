@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0d0f14" />
-  <title>PoE 2 Currency Arbitrage</title>
+  <title>PoE 2 Arbi</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="styles.css" />
@@ -12,7 +12,7 @@
     // Test version (served from /test/): own name, icon and label so it can't be mistaken for the live app.
     if (location.pathname.includes("/test/")) {
       document.documentElement.classList.add("is-test");
-      document.title = "TEST · PoE 2 Currency Arbitrage";
+      document.title = "TEST · PoE 2 Arbi";
       document.querySelector('link[rel="manifest"]').href = "manifest.test.json";
       document.querySelector('link[rel="icon"]').href = "icon.test.svg";
     }
@@ -22,9 +22,8 @@
   <header class="topbar">
     <div class="topbar-row">
       <div class="brand">
-        <span class="brand-dot"></span>
         <div>
-          <h1>PoE 2 Arb <span class="test-tag">TEST</span></h1>
+          <h1>PoE 2 Arbi <span class="test-tag">TEST</span></h1>
           <div class="subline">
             <span id="league-name">Conquerors of Wraeclast</span>
             <span class="sep">·</span>
@@ -38,9 +37,21 @@
       </div>
     </div>
     <div class="ticker-row" id="hub-ticker">
-      <span>1 Div = <strong id="tick-c-div">—</strong> Chaos</span>
-      <span>1 Div = <strong id="tick-ex-div">—</strong> Ex</span>
-      <span>1 Chaos = <strong id="tick-ex-c">—</strong> Ex</span>
+      <div class="ticker-pill" title="Chaos per 1 Divine">
+        <span class="ticker-side"><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp" alt="Div" />1</span>
+        <span class="ticker-eq">=</span>
+        <span class="ticker-side"><strong id="tick-c-div">—</strong><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp" alt="Chaos" /></span>
+      </div>
+      <div class="ticker-pill" title="Exalted per 1 Divine">
+        <span class="ticker-side"><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp" alt="Div" />1</span>
+        <span class="ticker-eq">=</span>
+        <span class="ticker-side"><strong id="tick-ex-div">—</strong><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp" alt="Ex" /></span>
+      </div>
+      <div class="ticker-pill" title="Exalted per 1 Chaos">
+        <span class="ticker-side"><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp" alt="Chaos" />1</span>
+        <span class="ticker-eq">=</span>
+        <span class="ticker-side"><strong id="tick-ex-c">—</strong><img src="https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp" alt="Ex" /></span>
+      </div>
     </div>
   </header>
 
@@ -236,8 +247,6 @@
           </details>
 
           <div id="calc-results" class="calc-results"></div>
-
-          <button type="button" id="btn-log-from-calc" class="btn-primary full-width">+ Log This Order in My Trades</button>
         </div>
 
         <!-- OVERNIGHT CALCULATOR: same two boxes as the in-game exchange -->
@@ -275,7 +284,6 @@
             </div>
           </details>
           <div id="ov-results" class="calc-results"></div>
-          <button type="button" id="btn-log-from-ov" class="btn-primary full-width">+ Log This Order in My Trades</button>
         </div>
 
         <!-- 3-LEG LOOP CALCULATOR: three chained Buying / Selling cards matching Ange -->
@@ -376,28 +384,8 @@
             </div>
             <div id="loop-mid-result"></div>
           </details>
-
-          <button type="button" id="btn-log-from-loop" class="btn-primary full-width">+ Log This Loop in My Trades</button>
         </div>
       </div>
-    </section>
-
-    <!-- TAB 3: MY TRADES -->
-    <section id="tab-trades" class="tab-panel">
-      <div class="stats-grid" id="trade-stats"></div>
-
-      <div class="trades-toolbar">
-        <h2>Logged Orders</h2>
-        <div class="toolbar-btns">
-          <button type="button" id="btn-export-trades" class="btn-secondary btn-sm">Export</button>
-          <label class="btn-secondary btn-sm file-btn">
-            Import
-            <input type="file" id="inp-import-trades" accept="application/json" hidden />
-          </label>
-        </div>
-      </div>
-
-      <div id="trades-list" class="cards-list"></div>
     </section>
   </main>
 
@@ -453,11 +441,6 @@
     <button class="nav-btn" data-tab="calculator">
       <span class="nav-icon">⊞</span>
       <span>Calculator</span>
-    </button>
-    <button class="nav-btn" data-tab="trades">
-      <span class="nav-icon">☰</span>
-      <span>My Trades</span>
-      <span id="badge-active-trades" class="nav-badge hidden">0</span>
     </button>
   </nav>
 

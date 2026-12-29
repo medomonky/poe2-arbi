@@ -9,7 +9,6 @@
   const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
 
   const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
-  const STORAGE_TRADES = `${STORAGE_PREFIX}trades_v1`;
   const STORAGE_FEES = `${STORAGE_PREFIX}custom_fees_v1`;
 
   const DEFAULT_SETTINGS = {
@@ -46,20 +45,7 @@
   };
 
   let settings = loadJson(STORAGE_SETTINGS, DEFAULT_SETTINGS);
-  let trades = sanitizeTrades(loadJson(STORAGE_TRADES, []));
   let customFees = loadJson(STORAGE_FEES, {});
-
-  function sanitizeTrades(raw) {
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (t) =>
-        t &&
-        typeof t === "object" &&
-        !Array.isArray(t) &&
-        typeof t.id === "string" &&
-        ["active", "filled", "cancelled"].includes(t.status)
-    );
-  }
 
   function loadJson(key, fallback) {
     try {
@@ -220,7 +206,7 @@
       ageEl.textContent = "Offline / Error";
       ageEl.classList.add("stale");
       document.getElementById("cards-list").innerHTML =
-        `<div class="empty-state">Could not load market data (${esc(err.message)}).<br/>You can still use the <strong>Calculator</strong> and <strong>My Trades</strong> offline.</div>`;
+        `<div class="empty-state">Could not load market data (${esc(err.message)}).<br/>You can still use the <strong>Calculator</strong> offline.</div>`;
     }
   }
 
@@ -416,13 +402,6 @@
         openItemInCalculator(items[idx]);
       });
     });
-
-    listEl.querySelectorAll("[data-quick-log]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.getAttribute("data-quick-log"));
-        logItemDirectly(items[idx]);
-      });
-    });
   }
 
   function renderLoopCard(item, idx, gm) {
@@ -524,7 +503,6 @@
         </details>
         <div class="card-actions">
           <button type="button" class="btn-primary" data-open-calc="${idx}">Verify Live in Loop Calc →</button>
-          <button type="button" class="btn-secondary" data-quick-log="${idx}">+ Log</button>
         </div>
       </article>`;
   }
@@ -638,7 +616,6 @@
           ${sparkHtml}
           <div class="card-actions">
             <button type="button" class="btn-primary" data-open-calc="${idx}">Open in Calculator</button>
-            <button type="button" class="btn-secondary" data-quick-log="${idx}">+ Log</button>
           </div>
         </article>`;
     }
@@ -687,7 +664,6 @@
         ${sparkHtml}
         <div class="card-actions">
           <button type="button" class="btn-primary" data-open-calc="${idx}">Open in Calculator</button>
-          <button type="button" class="btn-secondary" data-quick-log="${idx}">+ Log</button>
         </div>
       </article>`;
   }
@@ -1116,7 +1092,6 @@
       : "The 24h price. Type the game's Market Ratio here for a more exact profit.";
     const resEl = document.getElementById("ov-results");
     const st = computeOvernight();
-    document.getElementById("btn-log-from-ov").classList.toggle("hidden", !st);
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Enter whole amounts for both items, and a normal price.</div>`;
       return;
@@ -1188,18 +1163,6 @@
     $("ov-market-reset").addEventListener("click", () => {
       resetOvernightMarket();
       renderOvernightInputs();
-    });
-    $("btn-log-from-ov").addEventListener("click", () => {
-      const st = computeOvernight();
-      if (!st) return;
-      addTrade({
-        mode: "overnight",
-        pair: `${st.buy.short}/${st.sell.short}`,
-        summary: `Want ${ov.buyQty} ${st.buy.short} for ${ov.sellQty} ${st.sell.short}`,
-        expectedProfitDiv: st.gainDiv,
-        goldSpent: st.gold,
-      });
-      switchTab("trades");
     });
   }
 
@@ -1505,7 +1468,6 @@
     const beEl = document.getElementById("loop-breakeven");
     const midEl = document.getElementById("loop-mid-result");
     const st = computeLoopState();
-    document.getElementById("btn-log-from-loop").classList.toggle("hidden", !st || Boolean(st.error));
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Pick 3 currencies to calculate a 3-leg loop.</div>`;
       beEl.textContent = "";
@@ -1626,184 +1588,6 @@
     $("btn-loop-half").addEventListener("click", () => scaleLoop(0.5));
     $("btn-loop-double").addEventListener("click", () => scaleLoop(2));
     $("btn-loop-fill-ref").addEventListener("click", resetLoopFromRef);
-    $("btn-log-from-loop").addEventListener("click", logFromLoopCalculator);
-  }
-
-  // =========================================================================
-  // TAB 3: MY TRADES LOG
-  // =========================================================================
-  function addTrade(entry) {
-    trades.unshift({
-      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: Date.now(),
-      status: "active",
-      ...entry,
-    });
-    saveJson(STORAGE_TRADES, trades);
-    renderTrades();
-  }
-
-  function logItemDirectly(item) {
-    if (item.mode === "loops") {
-      const gm = computeCardGoldMetrics(item);
-      const [c0, c1, c2] = item.currencies;
-      addTrade({
-        mode: settings.loopSimultaneous ? "loop-simultaneous" : "loop-sequential",
-        pair: `${c0.short}→${c1.short}→${c2.short}→${c0.short}`,
-        summary: `Start ${item.start_qty} ${c0.short} → ${item.legs[0].want_qty} ${c1.short} → ${item.legs[1].want_qty} ${c2.short} → ${item.end_qty} ${c0.short}`,
-        expectedProfitDiv: item.profit_div,
-        goldSpent: gm.totalGold,
-      });
-      switchTab("trades");
-      return;
-    }
-    const bFee = getEffectiveFee(item.base.id).fee;
-    const qFee = getEffectiveFee(item.quote.id).fee;
-    if (item.mode === "overnight") {
-      const goldRisked = item.is_trade_up ? item.order_base_qty * bFee : item.order_quote_qty * qFee;
-      addTrade({
-        mode: "overnight",
-        pair: `${item.base.short}/${item.quote.short}`,
-        summary: item.is_trade_up
-          ? `Want ${item.order_base_qty} ${item.base.short} for ${item.order_quote_qty} ${item.quote.short}`
-          : `Want ${item.order_quote_qty} ${item.quote.short} for ${item.order_base_qty} ${item.base.short}`,
-        expectedProfitDiv: item.upside_div,
-        goldSpent: goldRisked,
-      });
-    } else if (item.mode === "passive") {
-      addTrade({
-        mode: "passive",
-        pair: `${item.base.short}/${item.quote.short}`,
-        summary: `Buy ${item.buy_qty_base} @ ${item.buy_qty_quote}, Sell @ ${item.sell_qty_quote}`,
-        expectedProfitDiv: item.profit_div,
-        goldSpent: item.buy_qty_base * bFee + item.sell_qty_quote * qFee,
-      });
-    }
-    switchTab("trades");
-  }
-
-  function logFromCalculator() {
-    const st = computeCalcState();
-    if (!st) return;
-    const { baseC, quoteC, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal } = st;
-    addTrade({
-      mode: "roundtrip",
-      pair: `${baseC.short}/${quoteC.short}`,
-      summary: `Flip ${qtyBase} ${baseC.short}: Buy ${qBuy} → Sell ${qSell} ${quoteC.short}`,
-      expectedProfitDiv: (qSell - qBuy) * qDivVal,
-      goldSpent: qtyBase * feeBase + qSell * feeQuote,
-    });
-    switchTab("trades");
-  }
-
-  function logFromLoopCalculator() {
-    const st = computeLoopState();
-    if (!st || st.error) return;
-    const [c0, c1, c2] = st.cs;
-    addTrade({
-      mode: loopExec === "simultaneous" ? "loop-simultaneous" : "loop-sequential",
-      pair: `${c0.short}→${c1.short}→${c2.short}→${c0.short}`,
-      summary: `${st.q0} ${c0.short} → ${st.q1} ${c1.short} → ${st.q2} ${c2.short} → ${st.q3} ${c0.short}`,
-      expectedProfitDiv: st.profitDiv,
-      goldSpent: st.goldTotal,
-    });
-    switchTab("trades");
-  }
-
-  function renderTrades() {
-    const activeCount = trades.filter((t) => t.status === "active").length;
-    const filled = trades.filter((t) => t.status === "filled");
-    const closed = trades.filter((t) => t.status !== "active");
-    const totalProfitDiv = filled.reduce((s, t) => s + (Number(t.expectedProfitDiv) || 0), 0);
-    const totalGold = trades.reduce((s, t) => s + (Number(t.goldSpent) || 0), 0);
-    const fillRate = closed.length ? (filled.length / closed.length) * 100 : null;
-
-    const badge = document.getElementById("badge-active-trades");
-    badge.textContent = String(activeCount);
-    badge.classList.toggle("hidden", activeCount === 0);
-
-    document.getElementById("trade-stats").innerHTML = `
-      <div class="metric">
-        <span class="metric-lbl">Active Slots Used</span>
-        <span class="metric-val ${activeCount > 10 ? "warn" : ""}">${activeCount} / 10 slots</span>
-      </div>
-      <div class="metric">
-        <span class="metric-lbl">Realized Fill Rate</span>
-        <span class="metric-val">${fillRate == null ? "—" : fmtNum(fillRate, 0) + "%"} (${filled.length}/${closed.length})</span>
-      </div>
-      <div class="metric">
-        <span class="metric-lbl">Realized Profit</span>
-        <span class="metric-val pos">+${fmtProfitInDisplayUnit(totalProfitDiv)}</span>
-      </div>
-      <div class="metric">
-        <span class="metric-lbl">Total Gold Spent</span>
-        <span class="metric-val gold">${fmtGold(totalGold)}</span>
-      </div>`;
-
-    const listEl = document.getElementById("trades-list");
-    if (!trades.length) {
-      listEl.innerHTML = `<div class="empty-state">No trades logged yet.<br/>Log orders from <strong>Scout</strong> or <strong>Calculator</strong> to measure your real fill rate and Gold ROI.</div>`;
-      return;
-    }
-
-    listEl.innerHTML = trades
-      .map((t) => {
-        const stBadge =
-          t.status === "filled"
-            ? `<span class="badge badge-green">Filled</span>`
-            : t.status === "cancelled"
-            ? `<span class="badge badge-red">Cancelled</span>`
-            : `<span class="badge badge-gold">Active</span>`;
-        const dateStr = new Date(t.createdAt).toLocaleString([], {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        return `
-          <article class="card">
-            <div class="card-head">
-              <div>
-                <div class="pair-name">${esc(t.pair)} · <small style="color:var(--muted)">${esc(t.mode)}</small></div>
-                <div class="pair-rate">${esc(t.summary)}</div>
-                <div class="pair-rate">${dateStr} · Gold: <strong style="color:var(--gold)">${fmtGold(t.goldSpent)}</strong> · Profit: <strong style="color:var(--green)">+${fmtProfitInDisplayUnit(t.expectedProfitDiv || 0)}</strong></div>
-              </div>
-              ${stBadge}
-            </div>
-            <div class="card-actions">
-              ${
-                t.status === "active"
-                  ? `<button type="button" class="btn-primary btn-sm" data-trade-status="filled" data-tid="${esc(t.id)}">✓ Filled</button>
-                     <button type="button" class="btn-secondary btn-sm" data-trade-status="cancelled" data-tid="${esc(t.id)}">✕ Cancelled</button>`
-                  : ""
-              }
-              <button type="button" class="btn-danger btn-sm" data-trade-del="${esc(t.id)}">Delete</button>
-            </div>
-          </article>`;
-      })
-      .join("");
-
-    listEl.querySelectorAll("[data-trade-status]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tid = btn.getAttribute("data-tid");
-        const st = btn.getAttribute("data-trade-status");
-        const found = trades.find((x) => x.id === tid);
-        if (found) {
-          found.status = st;
-          saveJson(STORAGE_TRADES, trades);
-          renderTrades();
-        }
-      });
-    });
-
-    listEl.querySelectorAll("[data-trade-del]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tid = btn.getAttribute("data-trade-del");
-        trades = trades.filter((x) => x.id !== tid);
-        saveJson(STORAGE_TRADES, trades);
-        renderTrades();
-      });
-    });
   }
 
   // =========================================================================
@@ -1894,7 +1678,6 @@
       recalcLive();
       recalcOvernight();
       recalcLoop();
-      renderTrades();
     });
 
     // Calculator mode & rate style toggles
@@ -1955,40 +1738,8 @@
       recalcLoop();
     });
 
-    document.getElementById("btn-log-from-calc").addEventListener("click", logFromCalculator);
-
     // 3-Leg Loop calculator events
     wireLoop();
-
-    // Export / Import trades
-    document.getElementById("btn-export-trades").addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(trades, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `poe2-arb-trades-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
-
-    document.getElementById("inp-import-trades").addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text());
-        const valid = sanitizeTrades(parsed);
-        if (!Array.isArray(parsed) || (parsed.length > 0 && valid.length === 0)) {
-          alert("Invalid trade backup JSON file.");
-        } else {
-          trades = valid;
-          saveJson(STORAGE_TRADES, trades);
-          renderTrades();
-        }
-      } catch {
-        alert("Invalid trade backup JSON file.");
-      }
-      e.target.value = "";
-    });
   }
 
   const otherVersion = document.getElementById("link-other-version");
@@ -2000,6 +1751,5 @@
   }
 
   wireEvents();
-  renderTrades();
   loadMarketData(false);
 })();

@@ -1,6 +1,6 @@
 {
-  "name": "PoE 2 Currency Arbitrage",
-  "short_name": "PoE2 Arb",
+  "name": "PoE 2 Arbi",
+  "short_name": "PoE2 Arbi",
   "description": "Path of Exile 2 Currency Exchange flip scout, overnight wick finder, and live Gold-adjusted spread calculator.",
   "start_url": "./",
   "scope": "./",
