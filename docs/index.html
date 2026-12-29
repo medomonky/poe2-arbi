@@ -278,62 +278,106 @@
           <button type="button" id="btn-log-from-ov" class="btn-primary full-width">+ Log This Order in My Trades</button>
         </div>
 
-        <!-- 3-LEG LOOP CALCULATOR SECTION -->
+        <!-- 3-LEG LOOP CALCULATOR: three chained Buying / Selling cards matching Ange -->
         <div id="calc-loop" class="hidden">
           <div class="loop-exec-row">
-            <span class="input-mode-lbl">Execution:</span>
             <div class="mini-pills">
-              <button class="mini-pill active" data-loop-exec="sequential">Sequential (1→2→3)</button>
-              <button class="mini-pill" data-loop-exec="simultaneous">Simultaneous (All 3)</button>
+              <button class="mini-pill active" data-loop-exec="sequential">1 → 2 → 3</button>
+              <button class="mini-pill" data-loop-exec="simultaneous">All 3 at once</button>
             </div>
+            <button type="button" id="btn-loop-fill-ref" class="btn-secondary btn-sm">Reset 24h</button>
           </div>
 
-          <div class="loop-curr-grid">
-            <label>
-              <span>Start / End (A)</span>
-              <select id="loop-c0"></select>
-            </label>
-            <label>
-              <span>Hop 1 (B)</span>
-              <select id="loop-c1"></select>
-            </label>
-            <label>
-              <span>Hop 2 (C)</span>
-              <select id="loop-c2"></select>
-            </label>
-          </div>
+          <div class="loop-steps">
+            <!-- Step 1: Buy B, Sell A -->
+            <div class="loop-step">
+              <div class="loop-step-head">
+                <span>Step 1</span>
+                <small id="loop-step-meta-0" class="loop-step-meta">—</small>
+              </div>
+              <div class="ov-grid loop-step-grid">
+                <div class="ov-box ov-buy">
+                  <label class="ov-title" for="loop-c1">Buying</label>
+                  <select id="loop-c1"></select>
+                  <input type="number" id="loop-q1" step="1" min="1" inputmode="numeric" aria-label="Step 1 amount bought" />
+                </div>
+                <span class="loop-arrow" aria-hidden="true">←</span>
+                <div class="ov-box ov-sell">
+                  <label class="ov-title" for="loop-c0">Selling</label>
+                  <select id="loop-c0"></select>
+                  <input type="number" id="loop-q0" step="1" min="1" inputmode="numeric" aria-label="Starting amount sold" />
+                </div>
+              </div>
+            </div>
 
-          <div class="loop-top-actions">
-            <label class="loop-start-qty">
-              <span>Start Amount (<span id="lbl-loop-unit">A</span>)</span>
-              <input type="number" id="loop-start-qty" step="1" min="1" value="40" inputmode="numeric" />
-            </label>
-            <div class="loop-btns">
-              <button type="button" id="btn-loop-rotate" class="btn-secondary btn-sm" title="Rotate starting currency">↻ Rotate</button>
-              <button type="button" id="btn-loop-reverse" class="btn-secondary btn-sm" title="Reverse loop direction">⇄ Reverse</button>
-              <button type="button" id="btn-loop-fill-ref" class="btn-secondary btn-sm" title="Reset legs to 24h reference">Reset Ref</button>
+            <!-- Step 2: Buy C, Sell B (carried from Step 1) -->
+            <div class="loop-step">
+              <div class="loop-step-head">
+                <span>Step 2</span>
+                <small id="loop-step-meta-1" class="loop-step-meta">—</small>
+              </div>
+              <div class="ov-grid loop-step-grid">
+                <div class="ov-box ov-buy">
+                  <label class="ov-title" for="loop-c2">Buying</label>
+                  <select id="loop-c2"></select>
+                  <input type="number" id="loop-q2" step="1" min="1" inputmode="numeric" aria-label="Step 2 amount bought" />
+                </div>
+                <span class="loop-arrow" aria-hidden="true">←</span>
+                <div class="ov-box ov-sell ov-carried">
+                  <div class="ov-title">Selling</div>
+                  <div class="ov-carried-name" id="loop-s1-name">—</div>
+                  <div class="ov-carried-qty" id="loop-s1-qty">—</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 3: Buy A back, Sell C (carried from Step 2) -->
+            <div class="loop-step">
+              <div class="loop-step-head">
+                <span>Step 3</span>
+                <small id="loop-step-meta-2" class="loop-step-meta">—</small>
+              </div>
+              <div class="ov-grid loop-step-grid">
+                <div class="ov-box ov-buy">
+                  <label class="ov-title" for="loop-q3">Buying back</label>
+                  <div class="ov-carried-name" id="loop-b3-name">—</div>
+                  <input type="number" id="loop-q3" step="1" min="1" inputmode="numeric" aria-label="Final amount bought back" />
+                </div>
+                <span class="loop-arrow" aria-hidden="true">←</span>
+                <div class="ov-box ov-sell ov-carried">
+                  <div class="ov-title">Selling</div>
+                  <div class="ov-carried-name" id="loop-s2-name">—</div>
+                  <div class="ov-carried-qty" id="loop-s2-qty">—</div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <div id="loop-legs-inputs" class="ratio-stack"></div>
-
-          <details id="wrap-mid-loop" class="fee-override">
-            <summary>Mid-Loop Recovery (if Leg 1 already filled)</summary>
-            <div class="input-grid" style="margin-top:8px;">
-              <label>
-                <span>Actual <span id="lbl-mid-b">B</span> received from Leg 1</span>
-                <input type="number" id="loop-mid-b" step="1" min="0" inputmode="numeric" placeholder="Leave empty before Leg 1" />
-              </label>
-              <label>
-                <span>Live Unwind Rate (A per 1 B)</span>
-                <input type="number" id="loop-unwind-rate" step="any" min="0" inputmode="decimal" placeholder="Optional direct B→A" />
-              </label>
-            </div>
-          </details>
 
           <div id="loop-results" class="calc-results"></div>
 
-          <button type="button" id="btn-log-from-loop" class="btn-primary full-width">+ Log This 3-Leg Loop in My Trades</button>
+          <details class="fee-override">
+            <summary>Tools &amp; mid-loop options</summary>
+            <div class="loop-tools-btns">
+              <button type="button" id="btn-loop-rotate" class="btn-secondary btn-sm">↻ Rotate</button>
+              <button type="button" id="btn-loop-reverse" class="btn-secondary btn-sm">⇄ Reverse</button>
+              <button type="button" id="btn-loop-half" class="btn-secondary btn-sm">½×</button>
+              <button type="button" id="btn-loop-double" class="btn-secondary btn-sm">2×</button>
+            </div>
+            <div id="loop-breakeven" class="hit-note" style="margin-bottom:8px;"></div>
+            <div id="wrap-mid-loop" class="input-grid">
+              <label>
+                <span>Actual <span id="lbl-mid-b">B</span> received (Step 1)</span>
+                <input type="number" id="loop-mid-b" step="1" min="0" inputmode="numeric" placeholder="Optional" />
+              </label>
+              <label>
+                <span>Direct unwind (<span id="lbl-mid-a">A</span> per 1 <span id="lbl-mid-b2">B</span>)</span>
+                <input type="number" id="loop-unwind-rate" step="any" min="0" inputmode="decimal" placeholder="Auto 24h" />
+              </label>
+            </div>
+            <div id="loop-mid-result"></div>
+          </details>
+
+          <button type="button" id="btn-log-from-loop" class="btn-primary full-width">+ Log This Loop in My Trades</button>
         </div>
       </div>
     </section>

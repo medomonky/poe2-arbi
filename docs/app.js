@@ -39,12 +39,11 @@
   let ov = { buyId: "", sellId: "", buyQty: 1, sellQty: 1, market: 0, marketManual: false };
   let loopExec = "sequential"; // sequential | simultaneous
 
-  // Live 3-leg calculator state: each leg i converts c[i] -> c[(i+1)%3]
-  let loopLegValues = [
-    { give: 40, get: 6 },
-    { give: 6, get: 2 },
-    { give: 2, get: 42 },
-  ];
+  // 3-Leg Loop calculator state: A -> B -> C -> A with 4 whole amounts [startA, buyB, buyC, endA].
+  let loopState = {
+    ids: ["", "", ""],
+    q: [40, 6, 2, 42],
+  };
 
   let settings = loadJson(STORAGE_SETTINGS, DEFAULT_SETTINGS);
   let trades = sanitizeTrades(loadJson(STORAGE_TRADES, []));
@@ -736,24 +735,43 @@
     const l0 = document.getElementById("loop-c0");
     const l1 = document.getElementById("loop-c1");
     const l2 = document.getElementById("loop-c2");
-    const p0 = l0.value, p1 = l1.value, p2 = l2.value;
-    l0.innerHTML = opts;
-    l1.innerHTML = opts;
-    l2.innerHTML = opts;
+    const optsName = marketData.currencies
+      .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
+      .join("");
+    l0.innerHTML = optsName;
+    l1.innerHTML = optsName;
+    l2.innerHTML = optsName;
     const allIds = (marketData.currencies || []).map((c) => c.id);
     const pick = (preferred, fallbackIdx) =>
       currenciesById.has(preferred) ? preferred : (allIds[fallbackIdx] || allIds[0] || "");
-    l0.value = pick(p0 || "Metadata/Items/Currency/CurrencyRerollRare", 1);
-    l1.value = pick(p1 || "Metadata/Items/Currency/CurrencyAddSkillGemSocket5", 2);
-    l2.value = pick(p2 || "Metadata/Items/Currency/CurrencyModValues", 0);
     if (!currenciesById.has(baseSel.value)) baseSel.value = pick("", 0);
     if (!currenciesById.has(quoteSel.value)) quoteSel.value = pick("", 1);
+
+    const needsLoopInit =
+      loopState.ids.some((id) => !currenciesById.has(id)) || new Set(loopState.ids).size !== 3;
+    if (needsLoopInit) {
+      const taken = new Set();
+      const pickUnique = (preferred) => {
+        if (currenciesById.has(preferred) && !taken.has(preferred)) {
+          taken.add(preferred);
+          return preferred;
+        }
+        const free = allIds.find((id) => !taken.has(id)) || allIds[0] || "";
+        taken.add(free);
+        return free;
+      };
+      loopState.ids = [
+        pickUnique("Metadata/Items/Currency/CurrencyRerollRare"),
+        pickUnique("Metadata/Items/Currency/CurrencyAddSkillGemSocket5"),
+        pickUnique("Metadata/Items/Currency/CurrencyModValues"),
+      ];
+    }
 
     applyRateStyleUI();
     syncCalculatorRef(false);
     initOvernight();
-    if (!p0) resetLoopFromRef();
-    else renderLoopLegInputs();
+    if (needsLoopInit) resetLoopFromRef();
+    else renderLoopInputs();
   }
 
   function applyRateStyleUI() {
@@ -763,9 +781,7 @@
     });
     document.getElementById("two-way-ratio").classList.toggle("hidden", !isRatio);
     document.getElementById("two-way-decimal").classList.toggle("hidden", isRatio);
-    renderLoopLegInputs();
     recalcLive();
-    recalcLoop();
   }
 
   function setTwoWayRates(bidQ, bidB, askQ, askB) {
@@ -860,17 +876,17 @@
   function openItemInCalculator(item) {
     switchTab("calculator");
     if (item.mode === "loops") {
-      setCalcMode("loop");
+      loopState.ids = item.currencies.map((c) => c.id);
+      loopState.q = [
+        item.start_qty,
+        item.legs[0].want_qty,
+        item.legs[1].want_qty,
+        item.legs[2].want_qty,
+      ];
+      clearMidLoopInputs();
       setLoopExec(settings.loopSimultaneous ? "simultaneous" : "sequential");
-      document.getElementById("loop-c0").value = item.currencies[0].id;
-      document.getElementById("loop-c1").value = item.currencies[1].id;
-      document.getElementById("loop-c2").value = item.currencies[2].id;
-      document.getElementById("loop-start-qty").value = item.start_qty;
-      document.getElementById("loop-mid-b").value = "";
-      document.getElementById("loop-unwind-rate").value = "";
-      loopLegValues = item.legs.map((l) => ({ give: l.give_qty, get: l.want_qty }));
-      renderLoopLegInputs();
-      recalcLoop();
+      setCalcMode("loop");
+      renderLoopInputs();
       return;
     }
 
@@ -916,7 +932,7 @@
     document.getElementById("calc-two-way").classList.toggle("hidden", isLoop || isOv);
     document.getElementById("calc-overnight").classList.toggle("hidden", !isOv);
     document.getElementById("calc-loop").classList.toggle("hidden", !isLoop);
-    document.getElementById("wrap-rate-style").classList.toggle("hidden", isOv);
+    document.getElementById("wrap-rate-style").classList.toggle("hidden", isOv || isLoop);
 
     if (isOv) {
       loadPriceHistory();
@@ -1303,7 +1319,7 @@
   }
 
   // =========================================================================
-  // 3-LEG LIVE LOOP CALCULATOR
+  // 3-LEG LIVE LOOP CALCULATOR (chained Buying / Selling cards matching Ange)
   // =========================================================================
   function setLoopExec(mode) {
     loopExec = mode;
@@ -1311,15 +1327,8 @@
       b.classList.toggle("active", b.getAttribute("data-loop-exec") === mode);
     });
     document.getElementById("wrap-mid-loop").classList.toggle("hidden", mode !== "sequential");
+    document.getElementById("loop-mid-result").classList.toggle("hidden", mode !== "sequential");
     recalcLoop();
-  }
-
-  function getLoopCurrencyIds() {
-    return [
-      document.getElementById("loop-c0").value,
-      document.getElementById("loop-c1").value,
-      document.getElementById("loop-c2").value,
-    ];
   }
 
   function clearMidLoopInputs() {
@@ -1329,116 +1338,110 @@
 
   function resetLoopFromRef() {
     clearMidLoopInputs();
-    const ids = getLoopCurrencyIds();
-    const cs = ids.map((id) => currenciesById.get(id));
+    const cs = loopState.ids.map((id) => currenciesById.get(id));
     if (cs.some((c) => !c)) return;
 
     const startValDiv = cs[0].div_value || 0.05;
     const q0 = Math.max(1, Math.round(2.0 / startValDiv));
-    document.getElementById("loop-start-qty").value = q0;
+    const r0 = getRefRate(cs[0].id, cs[1].id) || 1;
+    const q1 = Math.max(1, Math.round(q0 * r0));
+    const r1 = getRefRate(cs[1].id, cs[2].id) || 1;
+    const q2 = Math.max(1, Math.round(q1 * r1));
+    const r2 = getRefRate(cs[2].id, cs[0].id) || 1;
+    const q3 = Math.max(1, Math.round(q2 * r2));
 
-    let cur = q0;
-    loopLegValues = [0, 1, 2].map((i) => {
-      const r = getRefRate(ids[i], ids[(i + 1) % 3]) || 1;
-      const give = Math.max(1, Math.round(cur));
-      const get = Math.max(1, Math.round(give * r));
-      cur = get;
-      return { give, get };
-    });
-    renderLoopLegInputs();
+    loopState.q = [q0, q1, q2, q3];
+    renderLoopInputs();
+  }
+
+  function renderLoopInputs() {
+    const cs = loopState.ids.map((id) => currenciesById.get(id));
+    if (cs.some((c) => !c)) return;
+    const [c0, c1, c2] = cs;
+
+    document.getElementById("loop-c0").value = c0.id;
+    document.getElementById("loop-c1").value = c1.id;
+    document.getElementById("loop-c2").value = c2.id;
+    for (let i = 0; i < 4; i++) {
+      document.getElementById(`loop-q${i}`).value = loopState.q[i] >= 1 ? loopState.q[i] : "";
+    }
+    document.getElementById("loop-s1-name").textContent = c1.name;
+    document.getElementById("loop-s2-name").textContent = c2.name;
+    document.getElementById("loop-b3-name").textContent = c0.name;
+    document.getElementById("lbl-mid-b").textContent = c1.short;
+    document.getElementById("lbl-mid-b2").textContent = c1.short;
+    document.getElementById("lbl-mid-a").textContent = c0.short;
+
     recalcLoop();
   }
 
-  function renderLoopLegInputs() {
-    const container = document.getElementById("loop-legs-inputs");
-    const ids = getLoopCurrencyIds();
-    const cs = ids.map((id) => currenciesById.get(id));
-    if (cs.some((c) => !c)) return;
-
-    document.getElementById("lbl-loop-unit").textContent = cs[0].short;
-    document.getElementById("lbl-mid-b").textContent = cs[1].short;
-
-    const isRatio = settings.rateStyle === "ratio";
-
-    container.innerHTML = [0, 1, 2]
-      .map((i) => {
-        const fromC = cs[i];
-        const toC = cs[(i + 1) % 3];
-        const val = loopLegValues[i] || { give: 1, get: 1 };
-        const decRate = val.give > 0 ? val.get / val.give : 0;
-        const ref = getRefRate(fromC.id, toC.id);
-        const refText = ref ? `24h ref: 1 ${fromC.short} ≈ ${fmtNum(ref, 3)} ${toC.short}` : "No 24h ref";
-
-        if (isRatio) {
-          return `
-            <div class="ratio-box">
-              <div class="ratio-head">
-                <span>Leg ${i + 1}: ${esc(fromC.short)} → ${esc(toC.short)}</span>
-                <small id="loop-leg-sub-${i}" class="ratio-sub">${esc(refText)}</small>
-              </div>
-              <div class="ratio-pair">
-                <input type="number" data-leg-idx="${i}" data-leg-part="give" step="any" min="0" inputmode="decimal" value="${val.give}" placeholder="Give" />
-                <span class="ratio-unit">${esc(fromC.short)}</span>
-                <span class="ratio-colon">→</span>
-                <input type="number" data-leg-idx="${i}" data-leg-part="get" step="any" min="0" inputmode="decimal" value="${val.get}" placeholder="Want" />
-                <span class="ratio-unit">${esc(toC.short)}</span>
-              </div>
-            </div>`;
-        }
-        return `
-          <div class="ratio-box">
-            <div class="ratio-head">
-              <span>Leg ${i + 1}: ${esc(toC.short)} received per 1 ${esc(fromC.short)}</span>
-              <small id="loop-leg-sub-${i}" class="ratio-sub">${esc(refText)}</small>
-            </div>
-            <input type="number" data-leg-idx="${i}" data-leg-part="dec" step="any" min="0" inputmode="decimal" value="${fmtInputRate(decRate)}" />
-          </div>`;
-      })
-      .join("");
-
-    container.querySelectorAll("input[data-leg-idx]").forEach((inp) => {
-      inp.addEventListener("input", () => {
-        const i = Number(inp.getAttribute("data-leg-idx"));
-        const part = inp.getAttribute("data-leg-part");
-        const num = parseFloat(inp.value);
-        if (part === "dec") {
-          loopLegValues[i] = { give: 1, get: num > 0 ? num : 0 };
-        } else {
-          loopLegValues[i][part] = num > 0 ? num : 0;
-        }
-        recalcLoop();
-      });
-    });
-  }
-
   function computeLoopState() {
-    const ids = getLoopCurrencyIds();
+    const ids = loopState.ids;
     const cs = ids.map((id) => currenciesById.get(id));
     if (cs.some((c) => !c)) return null;
-    if (new Set(ids).size !== 3) return { error: "Pick 3 different currencies for a loop (A, B, and C)." };
+    if (new Set(ids).size !== 3) return { error: "Pick 3 different currencies for a loop." };
 
-    const q0 = Math.max(1, Math.floor(parseFloat(document.getElementById("loop-start-qty").value) || 0));
-    const rates = loopLegValues.map((v) => (v.give > 0 && v.get > 0 ? v.get / v.give : 0));
-    if (rates.some((r) => r <= 0)) return { error: "Enter valid live ratios for all 3 legs." };
+    const [q0, q1Typed, q2Typed, q3Typed] = loopState.q;
+    const midBInput = Math.floor(parseFloat(document.getElementById("loop-mid-b").value) || 0);
+    const hasMidB = loopExec === "sequential" && midBInput >= 1;
+    const q1 = hasMidB ? midBInput : q1Typed;
+    // When Step 1 filled at a different actual B amount, scale Steps 2 & 3 proportionally (floored)
+    const q2 = hasMidB
+      ? (q1Typed >= 1 && q2Typed >= 1 ? Math.floor((q1 * q2Typed + 1e-9) / q1Typed) : 0)
+      : q2Typed;
+    const q3 = hasMidB
+      ? (q2Typed >= 1 && q3Typed >= 1 ? Math.floor((q2 * q3Typed + 1e-9) / q2Typed) : 0)
+      : q3Typed;
+
+    // Update chained "carried" quantities live on Steps 2 and 3
+    document.getElementById("loop-s1-qty").textContent =
+      q1 >= 1 ? (hasMidB ? `${fmtNum(q1, 0)} (actual)` : fmtNum(q1, 0)) : "—";
+    document.getElementById("loop-s2-qty").textContent = q2 >= 1 ? fmtNum(q2, 0) : "—";
+    document.getElementById("btn-loop-half").disabled = loopState.q.some((v) => v < 2);
 
     const fees = ids.map((id) => getEffectiveFee(id));
-    const midBInput = parseFloat(document.getElementById("loop-mid-b").value);
-    const hasMidB = loopExec === "sequential" && midBInput > 0;
-
-    // Exact integer-first multiplication before division (avoids float loss like 11*(15/11)=14.9999 -> 14)
-    const hopFloor = (q, leg) => (q > 0 ? Math.floor((q * leg.get + 1e-9) / leg.give) : 0);
-    const q1 = hasMidB ? Math.floor(midBInput) : hopFloor(q0, loopLegValues[0]);
-    const q2 = hopFloor(q1, loopLegValues[1]);
-    const q3 = hopFloor(q2, loopLegValues[2]);
-
-    const goldLegs = [
-      q1 * fees[1].fee, // Leg 1: I Want q1 of B
-      q2 * fees[2].fee, // Leg 2: I Want q2 of C
-      q3 * fees[0].fee, // Leg 3: I Want q3 of A
+    const pairs = [
+      [0, 1, q0, q1],
+      [1, 2, q1, q2],
+      [2, 0, q2, q3],
     ];
+    const goldLegs = [
+      Math.max(0, q1) * fees[1].fee,
+      Math.max(0, q2) * fees[2].fee,
+      Math.max(0, q3) * fees[0].fee,
+    ];
+
+    // Update each step's compact 24h comparison + Gold subtitle
+    const staleLegs = [];
+    pairs.forEach(([fi, ti, give, want], i) => {
+      const metaEl = document.getElementById(`loop-step-meta-${i}`);
+      const ref = getRefRate(ids[fi], ids[ti]);
+      const goldStr = fmtGold(goldLegs[i], fees[ti].verified);
+      let stale = false;
+      let refPart = "No 24h ref";
+      if (ref && ref > 0 && give >= 1) {
+        const expected = give * ref;
+        refPart = `24h ≈ ${fmtNum(expected, expected < 10 ? 1 : 0)} ${cs[ti].short}`;
+        if (want >= 1) {
+          const diffPct = Math.abs(want / expected - 1) * 100;
+          if (diffPct > 15) {
+            stale = true;
+            staleLegs.push(`Step ${i + 1} (${cs[fi].short}→${cs[ti].short}) is ${fmtNum(diffPct, 0)}% off 24h avg`);
+          }
+        }
+      }
+      if (metaEl) {
+        metaEl.textContent = `${refPart} · ${goldStr}`;
+        metaEl.classList.toggle("stale-warn", stale);
+      }
+    });
+
+    if (!(q0 >= 1 && q1 >= 1 && q2 >= 1 && q3 >= 1)) {
+      return { error: "Enter whole amounts for all 3 steps." };
+    }
+
     const goldTotal = goldLegs[0] + goldLegs[1] + goldLegs[2];
     const remainingGold = goldLegs[1] + goldLegs[2];
-
     const profitA = q3 - q0;
     const pct = (profitA / q0) * 100;
     const valA = cs[0].div_value || 0;
@@ -1447,35 +1450,15 @@
     const profitChaos = profitDiv * chaosPerDiv;
     const chaosPer1k = goldTotal > 0 ? (profitChaos / goldTotal) * 1000 : 0;
 
-    // Break-even ratio for Leg 3 (A per 1 C) to yield at least q0 + 1
-    const leg3Breakeven = q2 > 0 ? (q0 + 1) / q2 : null;
     const floorUnitsA = valA > 0 ? Math.ceil(settings.minLoopProfitChaos / (valA * chaosPerDiv)) : 1;
-    const leg3ForFloor = q2 > 0 ? (q0 + Math.max(1, floorUnitsA)) / q2 : null;
+    const breakEvenA = q0 + 1;
+    const floorTargetA = q0 + Math.max(1, floorUnitsA);
 
-    // Simultaneous inventory total value in Div
     const simCostDiv =
       q0 * (cs[0].div_value || 0) +
       q1 * (cs[1].div_value || 0) +
       q2 * (cs[2].div_value || 0);
 
-    // Staleness warnings vs 24h digest
-    const staleLegs = [];
-    for (let i = 0; i < 3; i++) {
-      const ref = getRefRate(ids[i], ids[(i + 1) % 3]);
-      const subEl = document.getElementById(`loop-leg-sub-${i}`);
-      if (ref && ref > 0) {
-        const diffPct = Math.abs(rates[i] / ref - 1) * 100;
-        if (subEl) {
-          subEl.textContent = `= ${fmtNum(rates[i], 3)} ${cs[(i + 1) % 3].short}/${cs[i].short} (24h ref ${fmtNum(ref, 3)})`;
-          subEl.classList.toggle("stale-warn", diffPct > 15);
-        }
-        if (diffPct > 15) {
-          staleLegs.push(`Leg ${i + 1} (${cs[i].short}→${cs[(i + 1) % 3].short}) differs ${fmtNum(diffPct, 0)}% from 24h digest`);
-        }
-      }
-    }
-
-    // Optional mid-loop unwind calculation (B -> A directly)
     let unwind = null;
     if (hasMidB) {
       const unwindRateInp = parseFloat(document.getElementById("loop-unwind-rate").value);
@@ -1507,8 +1490,8 @@
       profitDiv,
       profitChaos,
       chaosPer1k,
-      leg3Breakeven,
-      leg3ForFloor,
+      breakEvenA,
+      floorTargetA,
       simCostDiv,
       staleLegs,
       hasMidB,
@@ -1517,19 +1500,26 @@
   }
 
   function recalcLoop() {
-    if (calcMode !== "loop") return;
+    if (calcMode !== "loop" || !marketData) return;
     const resEl = document.getElementById("loop-results");
+    const beEl = document.getElementById("loop-breakeven");
+    const midEl = document.getElementById("loop-mid-result");
     const st = computeLoopState();
+    document.getElementById("btn-log-from-loop").classList.toggle("hidden", !st || Boolean(st.error));
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Pick 3 currencies to calculate a 3-leg loop.</div>`;
+      beEl.textContent = "";
+      midEl.innerHTML = "";
       return;
     }
     if (st.error) {
       resEl.innerHTML = `<div class="empty-state">${esc(st.error)}</div>`;
+      beEl.textContent = "";
+      midEl.innerHTML = "";
       return;
     }
 
-    const { cs, fees, q0, q1, q2, q3, goldLegs, goldTotal, profitA, pct, profitDiv, profitChaos, chaosPer1k, leg3Breakeven, leg3ForFloor, simCostDiv, staleLegs, hasMidB, unwind } = st;
+    const { cs, fees, q0, q1, q2, q3, goldTotal, profitA, pct, profitDiv, profitChaos, chaosPer1k, breakEvenA, floorTargetA, simCostDiv, staleLegs, hasMidB, unwind } = st;
     const [c0, c1, c2] = cs;
     const allVer = fees.every((f) => f.verified);
     const fitsGold = goldTotal <= settings.goldBudget;
@@ -1537,75 +1527,106 @@
 
     const goBanner = isGo
       ? `<div class="go-banner go"><span>✓ GO — Clears ${settings.minLoopProfitChaos}c floor</span><span>+${fmtProfitInDisplayUnit(profitDiv)}</span></div>`
-      : `<div class="go-banner nogo"><span>✕ NO-GO — ${
+      : `<div class="go-banner nogo"><span>✕ ${
           !fitsGold
             ? "Exceeds Gold budget"
             : profitA <= 0
-            ? "Loses currency after rounding"
+            ? "No profit at these amounts"
             : `Below ${settings.minLoopProfitChaos}c floor (${fmtNum(profitChaos, 1)}c)`
         }</span><span>${profitA >= 0 ? "+" : ""}${fmtNum(profitA, 0)} ${esc(c0.short)}</span></div>`;
 
-    const simBox =
+    const simNote =
       loopExec === "simultaneous"
-        ? `<div class="order-line" style="color:var(--blue);font-size:12.5px;">
-             <span><strong>Simultaneous Stash Needed:</strong> ${q0} ${esc(c0.short)} + ${q1} ${esc(c1.short)} + ${q2} ${esc(c2.short)} (~${fmtNum(simCostDiv, 1)} Div) — post all 3 limit orders at once for zero leg risk.</span>
-           </div>`
-        : "";
-
-    const midBox =
-      hasMidB && unwind
-        ? `<div class="warn-box">
-             <strong>Mid-Loop Decision (holding ${q1} ${esc(c1.short)}):</strong><br/>
-             • Finish Legs 2→3: end with <strong>${q3} ${esc(c0.short)}</strong> (${profitA >= 0 ? "+" : ""}${profitA} ${esc(c0.short)}, ${fmtGold(st.remainingGold)} remaining Gold)<br/>
-             • Unwind directly ${esc(c1.short)}→${esc(c0.short)}: get <strong>${unwind.backA} ${esc(c0.short)}</strong> (${unwind.diffA >= 0 ? "+" : ""}${unwind.diffA} ${esc(c0.short)}, ${fmtGold(unwind.unwindGold)} Gold)<br/>
-             → <strong>${unwind.continueBetter ? "Finishing the loop beats unwinding." : "Unwinding back to " + esc(c0.short) + " beats finishing."}</strong>
-           </div>`
+        ? `<div class="hit-note"><strong>Stash needed (all 3 at once):</strong> ${fmtNum(q0, 0)} ${esc(c0.short)} + ${fmtNum(q1, 0)} ${esc(c1.short)} + ${fmtNum(q2, 0)} ${esc(c2.short)} (~${fmtNum(simCostDiv, 1)} Div)</div>`
         : "";
 
     const staleBox = staleLegs.length
-      ? `<div class="warn-box">⚠ Rate check: ${esc(staleLegs.join(" · "))}. Double-check Ange's order book depth.</div>`
+      ? `<div class="warn-box">⚠ ${esc(staleLegs.join(" · "))}. Double-check Ange's live book.</div>`
       : "";
-
-    const leg3Line = leg3Breakeven
-      ? `≥ ${fmtNum(leg3Breakeven, 3)} ${esc(c0.short)}/${esc(c2.short)} (≥ ${fmtNum(leg3ForFloor, 3)} for +${settings.minLoopProfitChaos}c)`
-      : "—";
 
     resEl.innerHTML = `
       ${goBanner}
-      <div class="order-box">
-        <div class="order-line">
-          <span><strong>Leg 1${hasMidB ? " (Filled)" : ""}:</strong> I Want <strong>${q1} ${esc(c1.short)}</strong> · I Have <strong>${q0} ${esc(c0.short)}</strong></span>
-          <span class="order-gold">${fmtGold(goldLegs[0], fees[1].verified)}</span>
-        </div>
-        <div class="order-line">
-          <span><strong>Leg 2:</strong> I Want <strong>${q2} ${esc(c2.short)}</strong> · I Have <strong>${q1} ${esc(c1.short)}</strong></span>
-          <span class="order-gold">${fmtGold(goldLegs[1], fees[2].verified)}</span>
-        </div>
-        <div class="order-line">
-          <span><strong>Leg 3:</strong> I Want <strong>${q3} ${esc(c0.short)}</strong> · I Have <strong>${q2} ${esc(c2.short)}</strong></span>
-          <span class="order-gold">${fmtGold(goldLegs[2], fees[0].verified)}</span>
-        </div>
-        ${simBox}
-      </div>
       <div class="metrics">
         <div class="metric">
-          <span class="metric-lbl">Final vs Start (${esc(c0.short)})</span>
-          <span class="metric-val ${profitA > 0 ? "pos" : "warn"}">${q0} → ${q3} (${profitA >= 0 ? "+" : ""}${profitA} · ${fmtNum(pct, 1)}%)</span>
+          <span class="metric-lbl">Profit (${fmtNum(q0, 0)} → ${fmtNum(q3, 0)} ${esc(c0.short)})</span>
+          <span class="metric-val ${profitA > 0 ? "pos" : "warn"}">${profitA >= 0 ? "+" : ""}${fmtProfitInDisplayUnit(profitDiv)} (${profitA >= 0 ? "+" : ""}${fmtNum(pct, 1)}%)</span>
         </div>
         <div class="metric">
-          <span class="metric-lbl">Total 3-Leg Gold</span>
-          <span class="metric-val gold">${fmtGold(goldTotal, allVer)} (${fmtNum((goldTotal / Math.max(1, settings.goldBudget)) * 100, 1)}% budget)</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">Chaos per 1,000 Gold</span>
-          <span class="metric-val ${chaosPer1k > 0 ? "pos" : "warn"}">${fmtNum(chaosPer1k, 2)} c / 1k g</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">Leg 3 Break-Even</span>
-          <span class="metric-val">${leg3Line}</span>
+          <span class="metric-lbl">Total Gold (3 orders)</span>
+          <span class="metric-val gold">${fmtGold(goldTotal, allVer)} (${fmtNum(chaosPer1k, 2)}c/1k)</span>
         </div>
       </div>
-      ${midBox}${staleBox}`;
+      ${simNote}${staleBox}`;
+
+    beEl.textContent = `Step 3 needs at least ${fmtNum(breakEvenA, 0)} ${c0.short} to profit (${fmtNum(floorTargetA, 0)} ${c0.short} to clear +${settings.minLoopProfitChaos}c).`;
+    midEl.innerHTML =
+      hasMidB && unwind
+        ? `<div class="warn-box">
+             <strong>Holding ${fmtNum(q1, 0)} ${esc(c1.short)} (scaled Steps 2–3):</strong>
+             Finish → <strong>${fmtNum(q3, 0)} ${esc(c0.short)}</strong> (${fmtGold(st.remainingGold)} Gold) vs
+             Unwind ${esc(c1.short)}→${esc(c0.short)} → <strong>${fmtNum(unwind.backA, 0)} ${esc(c0.short)}</strong> (${fmtGold(unwind.unwindGold)} Gold).
+             <strong>${unwind.continueBetter ? "Finishing wins." : "Unwinding wins."}</strong>
+           </div>`
+        : hasMidB
+        ? `<div class="hit-note">No 24h ${esc(c1.short)}→${esc(c0.short)} rate found — enter a direct unwind rate above to compare.</div>`
+        : "";
+  }
+
+  function wireLoop() {
+    const $ = (id) => document.getElementById(id);
+    document.querySelectorAll("[data-loop-exec]").forEach((b) => {
+      b.addEventListener("click", () => setLoopExec(b.getAttribute("data-loop-exec")));
+    });
+
+    const changeLoopCurrency = (slot, newId) => {
+      const existing = loopState.ids.indexOf(newId);
+      if (existing !== -1 && existing !== slot) {
+        [loopState.ids[slot], loopState.ids[existing]] = [loopState.ids[existing], loopState.ids[slot]];
+      } else {
+        loopState.ids[slot] = newId;
+      }
+      resetLoopFromRef();
+    };
+    [0, 1, 2].forEach((slot) => {
+      $(`loop-c${slot}`).addEventListener("change", (e) => changeLoopCurrency(slot, e.target.value));
+    });
+
+    [0, 1, 2, 3].forEach((i) => {
+      const inp = $(`loop-q${i}`);
+      inp.addEventListener("input", (e) => {
+        loopState.q[i] = Math.floor(parseFloat(e.target.value) || 0);
+        recalcLoop();
+      });
+      inp.addEventListener("blur", (e) => {
+        e.target.value = loopState.q[i] >= 1 ? String(loopState.q[i]) : "";
+      });
+    });
+
+    ["loop-mid-b", "loop-unwind-rate"].forEach((id) => {
+      $(id).addEventListener("input", recalcLoop);
+    });
+
+    $("btn-loop-rotate").addEventListener("click", () => {
+      loopState.ids = [loopState.ids[1], loopState.ids[2], loopState.ids[0]];
+      resetLoopFromRef();
+    });
+    $("btn-loop-reverse").addEventListener("click", () => {
+      loopState.ids = [loopState.ids[0], loopState.ids[2], loopState.ids[1]];
+      resetLoopFromRef();
+    });
+    const scaleLoop = (factor) => {
+      clearMidLoopInputs();
+      // Conservative rounding when scaling: ceil what you pay (q0), floor what you receive (q1..q3)
+      loopState.q = loopState.q.map((v, idx) => {
+        const scaled = (v || 1) * factor;
+        return Math.max(1, idx === 0 ? Math.ceil(scaled - 1e-9) : Math.floor(scaled + 1e-9));
+      });
+      renderLoopInputs();
+    };
+    $("btn-loop-half").addEventListener("click", () => scaleLoop(0.5));
+    $("btn-loop-double").addEventListener("click", () => scaleLoop(2));
+    $("btn-loop-fill-ref").addEventListener("click", resetLoopFromRef);
+    $("btn-log-from-loop").addEventListener("click", logFromLoopCalculator);
   }
 
   // =========================================================================
@@ -1937,38 +1958,7 @@
     document.getElementById("btn-log-from-calc").addEventListener("click", logFromCalculator);
 
     // 3-Leg Loop calculator events
-    document.querySelectorAll("[data-loop-exec]").forEach((b) => {
-      b.addEventListener("click", () => setLoopExec(b.getAttribute("data-loop-exec")));
-    });
-    ["loop-c0", "loop-c1", "loop-c2"].forEach((id) => {
-      document.getElementById(id).addEventListener("change", resetLoopFromRef);
-    });
-    ["loop-start-qty", "loop-mid-b", "loop-unwind-rate"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", recalcLoop);
-    });
-    document.getElementById("btn-loop-rotate").addEventListener("click", () => {
-      clearMidLoopInputs();
-      const [a, b, c] = getLoopCurrencyIds();
-      document.getElementById("loop-c0").value = b;
-      document.getElementById("loop-c1").value = c;
-      document.getElementById("loop-c2").value = a;
-      loopLegValues = [loopLegValues[1], loopLegValues[2], loopLegValues[0]];
-      const cNew = currenciesById.get(b);
-      if (cNew && cNew.div_value > 0) {
-        document.getElementById("loop-start-qty").value = Math.max(1, Math.round(2.0 / cNew.div_value));
-      }
-      renderLoopLegInputs();
-      recalcLoop();
-    });
-    document.getElementById("btn-loop-reverse").addEventListener("click", () => {
-      const [a, b, c] = getLoopCurrencyIds();
-      document.getElementById("loop-c0").value = a;
-      document.getElementById("loop-c1").value = c;
-      document.getElementById("loop-c2").value = b;
-      resetLoopFromRef();
-    });
-    document.getElementById("btn-loop-fill-ref").addEventListener("click", resetLoopFromRef);
-    document.getElementById("btn-log-from-loop").addEventListener("click", logFromLoopCalculator);
+    wireLoop();
 
     // Export / Import trades
     document.getElementById("btn-export-trades").addEventListener("click", () => {
