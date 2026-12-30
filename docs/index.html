@@ -31,20 +31,6 @@
           </div>
         </div>
       </div>
-      <div class="hub-trends" id="hub-trends" aria-label="4-hour currency trends">
-        <button type="button" class="hub-trend-badge" data-trend-pop="curr:divine" aria-label="Divine Orb 4h trend" aria-expanded="false">
-          <img src="icons/currencymodvalues.webp" alt="Div" />
-          <span class="trend-arrows flat" id="hub-trend-div">–</span>
-        </button>
-        <button type="button" class="hub-trend-badge" data-trend-pop="curr:chaos" aria-label="Chaos Orb 4h trend" aria-expanded="false">
-          <img src="icons/currencyrerollrare.webp" alt="Chaos" />
-          <span class="trend-arrows flat" id="hub-trend-chaos">–</span>
-        </button>
-        <button type="button" class="hub-trend-badge" data-trend-pop="curr:exalted" aria-label="Exalted Orb 4h trend" aria-expanded="false">
-          <img src="icons/currencyaddmodtorare.webp" alt="Ex" />
-          <span class="trend-arrows flat" id="hub-trend-ex">–</span>
-        </button>
-      </div>
       <div class="topbar-actions">
         <button id="btn-refresh" class="icon-btn" title="Refresh data" aria-label="Refresh">↻</button>
         <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
@@ -111,7 +97,21 @@
       <div id="mode-explainer" class="info-banner"></div>
 
       <div class="filter-bar">
-        <input type="search" id="search-pair" placeholder="Filter currency (e.g. Divine, Chaos, Annul)…" autocomplete="off" />
+        <div class="search-combo" id="search-combo">
+          <img id="search-picked-icon" class="search-picked-icon hidden" alt="" />
+          <input
+            type="search"
+            id="search-pair"
+            placeholder="Filter currency (e.g. Exalted, Chaos, Annul)…"
+            autocomplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="search-suggestions"
+          />
+          <button type="button" id="btn-search-clear" class="search-clear-btn hidden" aria-label="Clear currency filter">×</button>
+          <div id="search-suggestions" class="search-suggestions hidden" role="listbox" aria-label="Matching currencies"></div>
+        </div>
         <select id="sort-select" aria-label="Sort opportunities">
           <option value="score">Best Score</option>
           <option value="volume">Highest Volume</option>

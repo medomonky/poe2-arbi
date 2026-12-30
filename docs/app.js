@@ -30,6 +30,9 @@
   let pairLookup = new Map();
   let currentMode = "short_term"; // short_term | passive | overnight | loops
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
+  let searchCurrencyId = null; // exact currency ID picked from Scout search suggestions
+  let searchSuggestionIds = [];
+  let searchActiveIdx = -1;
   let priceHistory = null; // 7 days of hourly prices, shared by all 3 calculators
   let historyStatus = "idle"; // idle | loading | ready | error
   let hubTrends = null; // 4h trend snapshot for header badges & ticker pills
@@ -216,6 +219,9 @@
       for (const c of marketData.currencies || []) {
         currenciesById.set(c.id, c);
       }
+      if (searchCurrencyId && !currenciesById.has(searchCurrencyId)) {
+        searchCurrencyId = null;
+      }
 
       pairLookup.clear();
       for (const p of marketData.pair_matrix || []) {
@@ -266,14 +272,14 @@
     return { text: trend.level === 2 ? "▼▼ Dropping" : "▼ Down", cls: "down" };
   }
 
-  function applyTrendArrows(el, trend, showFlatDash) {
+  function applyTrendArrows(el, trend) {
     if (!el) return;
-    if (!trend || trend.dir === "none") {
-      el.textContent = showFlatDash ? "–" : "";
+    if (!trend || trend.dir === "none" || trend.dir === "flat") {
+      el.textContent = "";
       el.className = "trend-arrows flat";
       return;
     }
-    el.textContent = trend.dir === "flat" ? (showFlatDash ? "–" : "") : trend.arrows;
+    el.textContent = trend.arrows;
     el.className = `trend-arrows ${trend.dir}`;
   }
 
@@ -288,22 +294,6 @@
           })
         : null;
 
-    const badgeMap = [
-      ["divine", "hub-trend-div"],
-      ["chaos", "hub-trend-chaos"],
-      ["exalted", "hub-trend-ex"],
-    ];
-    for (const [key, id] of badgeMap) {
-      const span = document.getElementById(id);
-      const t = hubTrends?.currencies?.[key]?.trend || null;
-      applyTrendArrows(span, t, true);
-      const btn = span?.closest(".hub-trend-badge");
-      if (btn) {
-        btn.classList.toggle("trend-up-strong", t?.dir === "up" && t?.level === 2);
-        btn.classList.toggle("trend-down-strong", t?.dir === "down" && t?.level === 2);
-      }
-    }
-
     const pillMap = [
       ["div_chaos", "tick-trend-c-div"],
       ["div_ex", "tick-trend-ex-div"],
@@ -312,7 +302,7 @@
     for (const [key, id] of pillMap) {
       const span = document.getElementById(id);
       const t = hubTrends?.pairs?.[key]?.trend || null;
-      applyTrendArrows(span, t, false);
+      applyTrendArrows(span, t);
     }
 
     if (trendPopState.key && trendPopState.anchorEl) {
@@ -342,69 +332,41 @@
     }
 
     const [kind, subKey] = popKey.split(":");
-    if (kind === "curr") {
-      const meta = HUB_META[subKey];
-      const data = hubTrends.currencies[subKey];
-      if (!meta || !data) {
-        closeTrendPopover();
-        return;
-      }
-      const v = trendVerdict(data.trend);
-      const vsParts = Object.entries(data.vsHubs || {}).map(([otherKey, pct]) => {
-        const om = HUB_META[otherKey];
-        const f = fmtSignedPct(pct);
-        return `<span>vs ${esc(om.short)}: <strong class="${f.cls}">${f.text}</strong></span>`;
-      });
-      const subText =
-        data.pairCount > 0
-          ? `Median across ${data.pairCount} pairs (${data.upCount} up, ${data.downCount} down in 4h)`
-          : "Not enough recent pairs for a market basket.";
-      pop.innerHTML = `
-        <div class="tp-head">
-          <span class="tp-title"><img src="${meta.icon}" alt="" />${esc(meta.name)}</span>
-          <span class="tp-verdict ${v.cls}">${v.text}</span>
-        </div>
-        <div class="tp-sub">${subText}</div>
-        ${buildTrendStatsHtml(data.pct1h, data.pctMain, data.pct24h)}
-        <div class="tp-pairs">${vsParts.join("")}</div>
-        <div class="tp-foot">4h arrows: ±1.5% = 1 · ±4% = 2 (vs whole market)</div>
-      `;
+    if (kind !== "pair") {
+      closeTrendPopover();
       return;
     }
-
-    if (kind === "pair") {
-      const pm = PAIR_META[subKey];
-      const data = hubTrends.pairs[subKey];
-      if (!pm || !data) {
-        closeTrendPopover();
-        return;
-      }
-      const fromMeta = HUB_META[pm.from];
-      const toMeta = HUB_META[pm.to];
-      const v = trendVerdict(data.trend);
-      const prevStr = data.prevMain != null ? fmtNum(data.prevMain, pm.decimals) : "—";
-      const nowStr = data.latest != null ? fmtNum(data.latest, pm.decimals) : "—";
-      const spark = data.spark24h?.length >= 2 ? renderSparkline(data.spark24h) : "";
-      const cFrom = fmtSignedPct(hubTrends.currencies[pm.from]?.pctMain);
-      const cTo = fmtSignedPct(hubTrends.currencies[pm.to]?.pctMain);
-
-      pop.innerHTML = `
-        <div class="tp-head">
-          <span class="tp-title"><img src="${fromMeta.icon}" alt="" />1 ${esc(fromMeta.short)} → ${esc(toMeta.short)}<img src="${toMeta.icon}" alt="" /></span>
-          <span class="tp-verdict ${v.cls}">${v.text}</span>
-        </div>
-        <div class="tp-rate-row">
-          <span>4h ago: <strong>${prevStr}</strong> → Latest hr: <strong>${nowStr}</strong></span>
-          ${spark}
-        </div>
-        ${buildTrendStatsHtml(data.pct1h, data.pctMain, data.pct24h)}
-        <div class="tp-pairs">
-          <span>4h market: ${esc(fromMeta.short)} <strong class="${cFrom.cls}">${cFrom.text}</strong></span>
-          <span>${esc(toMeta.short)} <strong class="${cTo.cls}">${cTo.text}</strong></span>
-        </div>
-        <div class="tp-foot">4h arrows: ±1.5% = 1 · ±4.5% = 2 (pair rate)</div>
-      `;
+    const pm = PAIR_META[subKey];
+    const data = hubTrends.pairs[subKey];
+    if (!pm || !data) {
+      closeTrendPopover();
+      return;
     }
+    const fromMeta = HUB_META[pm.from];
+    const toMeta = HUB_META[pm.to];
+    const v = trendVerdict(data.trend);
+    const prevStr = data.prevMain != null ? fmtNum(data.prevMain, pm.decimals) : "—";
+    const nowStr = data.latest != null ? fmtNum(data.latest, pm.decimals) : "—";
+    const spark = data.spark24h?.length >= 2 ? renderSparkline(data.spark24h) : "";
+    const cFrom = fmtSignedPct(hubTrends.currencies[pm.from]?.pctMain);
+    const cTo = fmtSignedPct(hubTrends.currencies[pm.to]?.pctMain);
+
+    pop.innerHTML = `
+      <div class="tp-head">
+        <span class="tp-title"><img src="${fromMeta.icon}" alt="" />1 ${esc(fromMeta.short)} → ${esc(toMeta.short)}<img src="${toMeta.icon}" alt="" /></span>
+        <span class="tp-verdict ${v.cls}">${v.text}</span>
+      </div>
+      <div class="tp-rate-row">
+        <span>4h ago: <strong>${prevStr}</strong> → Latest hr: <strong>${nowStr}</strong></span>
+        ${spark}
+      </div>
+      ${buildTrendStatsHtml(data.pct1h, data.pctMain, data.pct24h)}
+      <div class="tp-pairs">
+        <span>4h market: ${esc(fromMeta.short)} <strong class="${cFrom.cls}">${cFrom.text}</strong></span>
+        <span>${esc(toMeta.short)} <strong class="${cTo.cls}">${cTo.text}</strong></span>
+      </div>
+      <div class="tp-foot">4h arrows: ±1.5% = 1 · ±4.5% = 2 (pair rate)</div>
+    `;
   }
 
   function positionTrendPopover() {
@@ -565,26 +527,35 @@
     return { bFee, qFee, verified, buyGold, sellGold, rtGold, goldPerDiv, sortGold: goldPerDiv };
   }
 
-  function getFilteredItems() {
+  function getFilteredItems(ignoreSearch = false) {
     if (!marketData) return [];
     let list = [...(marketData[currentMode] || [])];
     const query = document.getElementById("search-pair").value.trim().toLowerCase();
     const sortBy = document.getElementById("sort-select").value;
 
-    if (query) {
-      list = list.filter((x) => {
-        if (x.mode === "loops") {
-          return x.currencies.some(
-            (c) => c.name.toLowerCase().includes(query) || c.short.toLowerCase().includes(query)
+    if (!ignoreSearch) {
+      if (searchCurrencyId) {
+        list = list.filter((x) => {
+          if (x.mode === "loops") {
+            return x.currencies.some((c) => c.id === searchCurrencyId);
+          }
+          return x.base.id === searchCurrencyId || x.quote.id === searchCurrencyId;
+        });
+      } else if (query) {
+        list = list.filter((x) => {
+          if (x.mode === "loops") {
+            return x.currencies.some(
+              (c) => c.name.toLowerCase().includes(query) || c.short.toLowerCase().includes(query)
+            );
+          }
+          return (
+            x.base.name.toLowerCase().includes(query) ||
+            x.quote.name.toLowerCase().includes(query) ||
+            x.base.short.toLowerCase().includes(query) ||
+            x.quote.short.toLowerCase().includes(query)
           );
-        }
-        return (
-          x.base.name.toLowerCase().includes(query) ||
-          x.quote.name.toLowerCase().includes(query) ||
-          x.base.short.toLowerCase().includes(query) ||
-          x.quote.short.toLowerCase().includes(query)
-        );
-      });
+        });
+      }
     }
 
     if (settings.fitsBudget) {
@@ -634,6 +605,244 @@
     return list;
   }
 
+  function getModeCurrencyCounts() {
+    const counts = new Map();
+    for (const item of getFilteredItems(true)) {
+      const seen = new Set();
+      if (item.mode === "loops") {
+        for (const c of item.currencies || []) seen.add(c.id);
+      } else {
+        if (item.base?.id) seen.add(item.base.id);
+        if (item.quote?.id) seen.add(item.quote.id);
+      }
+      for (const cid of seen) counts.set(cid, (counts.get(cid) || 0) + 1);
+    }
+    return counts;
+  }
+
+  function rankSearchCurrencies(rawQuery, counts) {
+    const all = marketData?.currencies || [];
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) {
+      const hubPriority = new Map([
+        [HUB_IDS.divine, 0],
+        [HUB_IDS.chaos, 1],
+        [HUB_IDS.exalted, 2],
+      ]);
+      return [...all]
+        .sort((a, b) => {
+          const ca = counts.get(a.id) || 0;
+          const cb = counts.get(b.id) || 0;
+          const ha = hubPriority.has(a.id) ? hubPriority.get(a.id) : 99;
+          const hb = hubPriority.has(b.id) ? hubPriority.get(b.id) : 99;
+          if ((ca > 0) !== (cb > 0)) return cb - ca;
+          if (ha !== hb) return ha - hb;
+          if (cb !== ca) return cb - ca;
+          return a.name.localeCompare(b.name);
+        })
+        .slice(0, 8);
+    }
+
+    const scored = [];
+    for (const c of all) {
+      const nameL = c.name.toLowerCase();
+      const shortL = (c.short || "").toLowerCase();
+      const words = nameL.split(/[\s'.,-]+/);
+      let tier = 99;
+      if (nameL === q || shortL === q) tier = 0;
+      else if (nameL.startsWith(q) || shortL.startsWith(q)) tier = 1;
+      else if (words.some((w) => w.startsWith(q))) tier = 2;
+      else if (nameL.includes(q) || shortL.includes(q)) tier = 3;
+      if (tier < 99) scored.push({ c, tier, count: counts.get(c.id) || 0 });
+    }
+    scored.sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      if ((a.count > 0) !== (b.count > 0)) return b.count - a.count;
+      if (a.c.name.length !== b.c.name.length) return a.c.name.length - b.c.name.length;
+      return a.c.name.localeCompare(b.c.name);
+    });
+    return scored.slice(0, 10).map((x) => x.c);
+  }
+
+  function updateSearchClearUI() {
+    const input = document.getElementById("search-pair");
+    const combo = document.getElementById("search-combo");
+    const iconEl = document.getElementById("search-picked-icon");
+    const clearBtn = document.getElementById("btn-search-clear");
+    const picked = searchCurrencyId ? currenciesById.get(searchCurrencyId) : null;
+
+    combo.classList.toggle("is-picked", Boolean(picked));
+    if (picked && picked.icon) {
+      iconEl.src = picked.icon;
+      iconEl.classList.remove("hidden");
+    } else {
+      iconEl.removeAttribute("src");
+      iconEl.classList.add("hidden");
+    }
+    clearBtn.classList.toggle("hidden", !picked && !input.value.trim());
+  }
+
+  function closeSearchSuggestions() {
+    const box = document.getElementById("search-suggestions");
+    const input = document.getElementById("search-pair");
+    if (!box || !input) return;
+    box.classList.add("hidden");
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    searchActiveIdx = -1;
+  }
+
+  function renderSearchSuggestions(open = true, overrideQuery = null) {
+    const box = document.getElementById("search-suggestions");
+    const input = document.getElementById("search-pair");
+    if (!box || !input || !marketData) return;
+
+    const raw = overrideQuery !== null ? overrideQuery : input.value;
+    const counts = getModeCurrencyCounts();
+    const matches = rankSearchCurrencies(raw, counts);
+    searchSuggestionIds = matches.map((c) => c.id);
+    if (searchActiveIdx >= matches.length) searchActiveIdx = matches.length - 1;
+
+    if (!matches.length) {
+      box.innerHTML = `<div class="search-opt-hint">No matching currency found.</div>`;
+    } else {
+      const hint = !raw.trim()
+        ? `<div class="search-opt-hint">Pick an exact currency</div>`
+        : "";
+      const rows = matches
+        .map((c, idx) => {
+          const n = counts.get(c.id) || 0;
+          const activeCls = idx === searchActiveIdx ? " active" : "";
+          const emptyCls = n === 0 ? " is-empty" : "";
+          const countCls = n > 0 ? " has-hits" : "";
+          const iconHtml = c.icon ? `<img src="${esc(c.icon)}" alt="" />` : "";
+          return `<button type="button" id="search-opt-${idx}" class="search-opt${activeCls}${emptyCls}" role="option" aria-selected="${idx === searchActiveIdx}" data-pick-cid="${esc(c.id)}">
+            ${iconHtml}
+            <span class="search-opt-name">${esc(c.name)}<span class="search-opt-short">${esc(c.short)}</span></span>
+            <span class="search-opt-count${countCls}">${n}</span>
+          </button>`;
+        })
+        .join("");
+      box.innerHTML = hint + rows;
+    }
+
+    if (searchActiveIdx >= 0 && searchActiveIdx < matches.length) {
+      input.setAttribute("aria-activedescendant", `search-opt-${searchActiveIdx}`);
+      box.querySelector(`#search-opt-${searchActiveIdx}`)?.scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+
+    if (open) {
+      box.classList.remove("hidden");
+      input.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  function pickSearchCurrency(cid, blurInput = false) {
+    const c = currenciesById.get(cid);
+    if (!c) return;
+    const input = document.getElementById("search-pair");
+    searchCurrencyId = c.id;
+    input.value = c.name;
+    updateSearchClearUI();
+    closeSearchSuggestions();
+    if (blurInput) input.blur();
+    renderOpportunities();
+  }
+
+  function clearSearchFilter(focusInput = false) {
+    const input = document.getElementById("search-pair");
+    searchCurrencyId = null;
+    input.value = "";
+    updateSearchClearUI();
+    closeSearchSuggestions();
+    renderOpportunities();
+    if (focusInput) input.focus();
+  }
+
+  function wireSearchAutocomplete() {
+    const input = document.getElementById("search-pair");
+    const box = document.getElementById("search-suggestions");
+    const clearBtn = document.getElementById("btn-search-clear");
+    const combo = document.getElementById("search-combo");
+    if (!input || !box || !clearBtn || !combo) return;
+
+    input.addEventListener("focus", () => {
+      if (!marketData) return;
+      if (searchCurrencyId) {
+        input.select();
+        renderSearchSuggestions(true, "");
+      } else {
+        renderSearchSuggestions(true);
+      }
+    });
+
+    input.addEventListener("input", () => {
+      if (searchCurrencyId) searchCurrencyId = null;
+      searchActiveIdx = -1;
+      box.classList.remove("hidden");
+      input.setAttribute("aria-expanded", "true");
+      renderOpportunities();
+    });
+
+    input.addEventListener("keydown", (e) => {
+      const isOpen = !box.classList.contains("hidden");
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!isOpen) {
+          renderSearchSuggestions(true, searchCurrencyId ? "" : null);
+        }
+        if (searchSuggestionIds.length) {
+          searchActiveIdx =
+            e.key === "ArrowDown"
+              ? (searchActiveIdx + 1) % searchSuggestionIds.length
+              : searchActiveIdx <= 0
+              ? searchSuggestionIds.length - 1
+              : searchActiveIdx - 1;
+          renderSearchSuggestions(true, searchCurrencyId ? "" : null);
+        }
+      } else if (e.key === "Enter") {
+        if (isOpen && searchSuggestionIds.length) {
+          e.preventDefault();
+          const idx = searchActiveIdx >= 0 ? searchActiveIdx : 0;
+          pickSearchCurrency(searchSuggestionIds[idx], true);
+        }
+      } else if (e.key === "Escape") {
+        if (isOpen) {
+          e.preventDefault();
+          closeSearchSuggestions();
+        } else if (searchCurrencyId || input.value) {
+          e.preventDefault();
+          clearSearchFilter(false);
+        }
+      }
+    });
+
+    combo.addEventListener("focusout", (e) => {
+      if (!combo.contains(e.relatedTarget)) closeSearchSuggestions();
+    });
+
+    // Prevent mouse blur before click without interfering with touch scrolling
+    box.addEventListener("mousedown", (e) => {
+      if (e.target.closest("[data-pick-cid]")) e.preventDefault();
+    });
+
+    box.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pick-cid]");
+      if (!btn) return;
+      pickSearchCurrency(btn.getAttribute("data-pick-cid"), true);
+    });
+
+    clearBtn.addEventListener("click", () => clearSearchFilter(false));
+
+    document.addEventListener("pointerdown", (e) => {
+      if (box.classList.contains("hidden")) return;
+      if (combo.contains(e.target)) return;
+      closeSearchSuggestions();
+    });
+  }
+
   function renderOpportunities() {
     const expEl = document.getElementById("mode-explainer");
     expEl.classList.remove("fresh-banner", "aging", "stale");
@@ -662,6 +871,9 @@
     document.getElementById("lbl-loop-floor").textContent = `Profit ≥ ${settings.minLoopProfitChaos}c`;
     document.getElementById("chk-loop-sim").checked = Boolean(settings.loopSimultaneous);
     document.getElementById("chk-loop-queue").checked = Boolean(settings.hideHeavyQueues);
+    updateSearchClearUI();
+    const sugBox = document.getElementById("search-suggestions");
+    if (sugBox && !sugBox.classList.contains("hidden")) renderSearchSuggestions(true);
 
     const listEl = document.getElementById("cards-list");
     const items = getFilteredItems();
@@ -2278,7 +2490,7 @@
       });
     });
 
-    document.getElementById("search-pair").addEventListener("input", renderOpportunities);
+    wireSearchAutocomplete();
     document.getElementById("sort-select").addEventListener("change", renderOpportunities);
     document.getElementById("chk-fits-budget").addEventListener("change", (e) => {
       settings.fitsBudget = e.target.checked;
