@@ -1171,8 +1171,9 @@
           </div>
           <div class="metrics">
             <div class="metric">
-              <span class="metric-lbl">4h Window Hit History</span>
-              <span class="metric-val">${item.hits} / ${item.total_windows} windows <small>(LB ${item.wilson_lb_pct}%)</small></span>
+              <span class="metric-lbl">Both Prices Hit (4h blocks)</span>
+              <span class="metric-val">${item.hits} / ${item.total_windows} blocks</span>
+              ${renderHitStrip(item.hit_strip, item.recent_hit_pct)}
             </div>
             <div class="metric">
               <span class="metric-lbl">Gross Profit per Flip</span>
@@ -1219,8 +1220,9 @@
         </div>
         <div class="metrics">
           <div class="metric">
-            <span class="metric-lbl">Price Hits (8h blocks, 7 days)</span>
-            <span class="metric-val">${item.hits} / ${item.total_windows} blocks <small>(LB ${item.wilson_lb_pct}%)</small></span>
+            <span class="metric-lbl">Price Hits (8h blocks)</span>
+            <span class="metric-val">${item.hits} / ${item.total_windows} blocks</span>
+            ${renderHitStrip(item.hit_strip, item.recent_hit_pct)}
           </div>
           <div class="metric">
             <span class="metric-lbl">Upside If Filled</span>
@@ -1886,7 +1888,9 @@
           <span>Both orders fill (8h block)</span>
           <strong class="${bCls}">${fmtProbRange(b)}</strong>
         </div>
-        <div class="hit-note">${countsStr}${sampleNote} (7 days · avg–spike range)</div>
+        <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days)</div>
+        ${renderHitStrip(b.strip, b.touchPct)}
+        <div class="hit-note">Range runs from average prices to spikes. Recent blocks count more.</div>
         <div class="rt-prob-legs">
           <div class="loop-prob-leg">
             <span>Step 1 (Buy ${esc(buyC.short)})</span>
@@ -2204,6 +2208,22 @@
     };
   }
 
+  /**
+   * One square per block, oldest on the left. Green: the hourly average got there.
+   * Orange: only a spike did. The note says when old hits are carrying the count.
+   */
+  function renderHitStrip(strip, recentPct) {
+    if (!strip) return "";
+    const cells = [...strip].map((v) => `<i class="hs-${v}"></i>`).join("");
+    const plainPct = ([...strip].filter((v) => v !== "0").length / strip.length) * 100;
+    const diff = recentPct - plainPct;
+    const note = diff <= -12 ? " · fading" : diff >= 12 ? " · picking up" : "";
+    const cls = diff <= -12 ? "down" : diff >= 12 ? "up" : "";
+    return `
+      <div class="hit-strip" role="img" aria-label="Hits per block, oldest to newest: ${Math.round(recentPct)}% when recent blocks count more${note}">${cells}</div>
+      <div class="hit-strip-ends"><span>7d ago</span><span class="${cls}">${Math.round(recentPct)}% lately${note}</span><span>now</span></div>`;
+  }
+
   function renderHitHistory(check) {
     if (!check) {
       const msg =
@@ -2215,7 +2235,7 @@
       return `<div class="hit-box"><div class="hit-note">${msg}</div></div>`;
     }
 
-    const { touched, avgReached, total, dev } = check;
+    const { touched, avgReached, total, dev, avgPct, touchPct, strip } = check;
     let cls;
     let verdict;
     if (dev <= 0) {
@@ -2227,19 +2247,20 @@
     } else if (avgReached === 0) {
       cls = "warn";
       verdict = "Only brief spikes got this good; the hourly average never did. Better offers get filled before yours, so treat it as a long shot.";
-    } else if (avgReached / total < 0.25) {
+    } else if (avgPct < 25) {
       cls = "warn";
-      verdict = "The hourly average got this good a few times. Possible, but don't count on it.";
+      verdict = "The hourly average hasn't got this good much lately. Possible, but don't count on it.";
     } else {
       cls = "pos";
-      verdict = "The hourly average got this good regularly. A realistic target.";
+      verdict = "The hourly average has been getting this good regularly. A realistic target.";
     }
     return `
       <div class="hit-box">
         <div class="hit-row"><span>A trade reached your price</span><strong class="${cls}">${touched} / ${total}</strong></div>
         <div class="hit-row"><span>Hourly average reached it</span><strong class="${cls}">${avgReached} / ${total}</strong></div>
+        ${renderHitStrip(strip, touchPct)}
         <div class="hit-verdict">${verdict}</div>
-        <div class="hit-note">Counted in 8-hour blocks over the last 7 days.</div>
+        <div class="hit-note">One square per 8 hours. Green: the average got there. Orange: only a spike did. Recent blocks count more.</div>
       </div>`;
   }
 
@@ -2651,7 +2672,9 @@
           <span>${modeLbl}</span>
           <strong class="${tCls}">${fmtProbRange(t)}</strong>
         </div>
-        <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days · avg–spike range)</div>
+        <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days)</div>
+        ${renderHitStrip(t.strip, t.touchPct)}
+        <div class="hit-note">Range runs from average prices to spikes. Recent blocks count more.</div>
         <div class="loop-prob-legs">${legCells}</div>
         <div class="hit-verdict">${verdict}</div>
       </div>`;

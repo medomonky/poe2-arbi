@@ -9,6 +9,9 @@ const Poe2History = (() => {
   // Row layout in history.json: [ts, vwap, p_min, p_max, vol_a, vol_b, ...]
   const HOUR = 3600;
   const WINDOW_HOURS = 8;
+  // A price block loses half its weight every 48h, so recent hits count most.
+  // Keep in sync with HIT_HALF_LIFE_HOURS in scripts/scoring.py.
+  const HALF_LIFE_HOURS = 48;
   const SCORER_DEVS = [0.06, 0.1, 0.15, 0.22, 0.3];
 
   function median(values) {
@@ -24,6 +27,40 @@ const Poe2History = (() => {
     const center = p + z2 / (2 * n);
     const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n);
     return Math.max(0, (center - margin) / (1 + z2 / n));
+  }
+
+  /**
+   * Collects one result per block (oldest first) and sums them up:
+   *   touched / avgReached / total  plain counts
+   *   touchPct / avgPct             shares with recent blocks weighing more
+   *   strip                         per block: 2 = hourly average got there, 1 = only a spike, 0 = no
+   *   lowerBound / avgLowerBound    conservative versions, on the effective sample size
+   */
+  function createTally(latestTs) {
+    const blocks = [];
+    return {
+      add(lastTs, touched, avg) {
+        blocks.push({ w: 0.5 ** (Math.max(0, latestTs - lastTs) / HOUR / HALF_LIFE_HOURS), touched, avg });
+      },
+      result() {
+        const sum = (f) => blocks.reduce((acc, b) => acc + f(b), 0);
+        const totalW = sum((b) => b.w);
+        const share = (key) => (totalW > 0 ? sum((b) => (b[key] ? b.w : 0)) / totalW : 0);
+        const nEff = totalW > 0 ? (totalW * totalW) / sum((b) => b.w * b.w) : 0;
+        const touchShare = share("touched");
+        const avgShare = share("avg");
+        return {
+          touched: blocks.filter((b) => b.touched).length,
+          avgReached: blocks.filter((b) => b.avg).length,
+          total: blocks.length,
+          touchPct: Math.round(touchShare * 100),
+          avgPct: Math.round(avgShare * 100),
+          strip: blocks.map((b) => (b.avg ? 2 : b.touched ? 1 : 0)).join(""),
+          lowerBound: wilsonLowerBound(touchShare * nEff, nEff),
+          avgLowerBound: wilsonLowerBound(avgShare * nEff, nEff),
+        };
+      },
+    };
   }
 
   /** Hourly rows for a pair as { ts, avg, min, max, vol }, priced in quote per 1 base. */
@@ -47,16 +84,26 @@ const Poe2History = (() => {
     return prior.length ? median(prior.map((r) => r.avg)) : null;
   }
 
-  function getBlocks(rows) {
+  /** Row indexes per 8h block, oldest first. Counted back from latestTs so the newest block is complete. */
+  function getBlocks(rows, latestTs) {
     const start = rows[0].ts + Math.min(12, Math.max(3, Math.floor(rows.length / 6))) * HOUR;
     const blocks = new Map();
     rows.forEach((r, idx) => {
       if (r.ts < start) return;
-      const id = Math.floor((r.ts - start) / (WINDOW_HOURS * HOUR));
+      const id = Math.floor((latestTs - r.ts) / (WINDOW_HOURS * HOUR));
       if (!blocks.has(id)) blocks.set(id, []);
       blocks.get(id).push(idx);
     });
-    return [...blocks.values()];
+    return [...blocks.keys()].sort((a, b) => b - a).map((id) => blocks.get(id));
+  }
+
+  /** Start and end of each 8h block between firstTs and lastTs, oldest first, counted back from lastTs. */
+  function blockSpans(firstTs, lastTs) {
+    const spans = [];
+    for (let end = lastTs + HOUR; end > firstTs; end -= WINDOW_HOURS * HOUR) {
+      spans.unshift({ bStart: Math.max(firstTs, end - WINDOW_HOURS * HOUR), bEnd: end });
+    }
+    return spans;
   }
 
   /**
@@ -64,6 +111,7 @@ const Poe2History = (() => {
    *   touched:    blocks where at least one trade happened at that price or better
    *   avgReached: blocks where an hour's AVERAGE price got there (much stronger evidence)
    * Compares by distance from the 24h median, so an old price level doesn't distort it.
+   * Recent blocks weigh more in the percentages (see createTally).
    * Returns null when there isn't enough history.
    */
   function checkOrder(history, { baseId, quoteId, baseQty, quoteQty, minVolume, direction, currentPrice }) {
@@ -88,22 +136,23 @@ const Poe2History = (() => {
       if (step) dev = step;
     }
 
-    let touched = 0;
-    let avgReached = 0;
-    let total = 0;
-    for (const block of getBlocks(rows)) {
+    const tally = createTally(history.latest_hour_ts);
+    for (const block of getBlocks(rows, history.latest_hour_ts)) {
       const anchor = priorMedian(rows, block[0]);
       if (!anchor) continue;
-      total += 1;
       const target = anchor * (1 + sign * dev);
       const eps = target * 1e-7;
       const reaches = (price) => (isBuy ? price <= target + eps : price >= target - eps);
       const hours = block.map((i) => rows[i]).filter((r) => r.vol >= minVolume);
-      if (hours.some((r) => reaches(isBuy ? r.min : r.max))) touched += 1;
-      if (hours.some((r) => reaches(r.avg))) avgReached += 1;
+      tally.add(
+        rows[block[block.length - 1]].ts,
+        hours.some((r) => reaches(isBuy ? r.min : r.max)),
+        hours.some((r) => reaches(r.avg))
+      );
     }
-    if (total < 4) return null;
-    return { touched, avgReached, total, dev, median: med, lowerBound: wilsonLowerBound(touched, total) };
+    const stats = tally.result();
+    if (stats.total < 4) return null;
+    return { ...stats, dev, median: med };
   }
 
   /**
@@ -165,16 +214,12 @@ const Poe2History = (() => {
 
     const warmupHrs = Math.min(12, Math.max(3, Math.floor(totalSpanHrs / 6)));
     const startTs = minTs + warmupHrs * HOUR;
-    const numBlocks = Math.floor((maxTs - startTs) / (WINDOW_HOURS * HOUR)) + 1;
 
-    const perLeg = [0, 1, 2].map(() => ({ touched: 0, avgReached: 0, total: 0 }));
-    let loopTouched = 0;
-    let loopAvg = 0;
-    let loopTotal = 0;
+    const latestTs = history.latest_hour_ts;
+    const legTallies = [0, 1, 2].map(() => createTally(latestTs));
+    const loopTally = createTally(latestTs);
 
-    for (let b = 0; b < numBlocks; b++) {
-      const bStart = startTs + b * WINDOW_HOURS * HOUR;
-      const bEnd = bStart + WINDOW_HOURS * HOUR;
+    for (const { bStart, bEnd } of blockSpans(startTs, maxTs)) {
 
       // Freeze all 3 anchors strictly before the block starts (no look-ahead)
       const anchors = legData.map((d) => priorMedianBefore(d.rows, bStart));
@@ -202,16 +247,13 @@ const Poe2History = (() => {
           if (row.avg >= target - eps) avgHits[i].push(t);
         }
         if (seenHour) {
-          perLeg[i].total += 1;
-          if (touchHits[i].length) perLeg[i].touched += 1;
-          if (avgHits[i].length) perLeg[i].avgReached += 1;
+          legTallies[i].add(bEnd - HOUR, touchHits[i].length > 0, avgHits[i].length > 0);
         } else {
           allHaveData = false;
         }
       }
 
       if (!allHaveData) continue;
-      loopTotal += 1;
 
       const hitsJointly = (arrs) => {
         if (!sequential) {
@@ -225,32 +267,16 @@ const Poe2History = (() => {
         return arrs[2].some((t) => t >= t2);
       };
 
-      if (hitsJointly(touchHits)) loopTouched += 1;
-      if (hitsJointly(avgHits)) loopAvg += 1;
+      loopTally.add(bEnd - HOUR, hitsJointly(touchHits), hitsJointly(avgHits));
     }
 
-    if (loopTotal < 4) return null;
-
-    const toPct = (hits, total) => (total > 0 ? Math.round((hits / total) * 100) : 0);
+    const loop = loopTally.result();
+    if (loop.total < 4) return null;
     return {
       sequential,
-      lowSample: loopTotal < 10,
-      legs: perLeg.map((s, i) => ({
-        touched: s.touched,
-        avgReached: s.avgReached,
-        total: s.total,
-        avgPct: toPct(s.avgReached, s.total),
-        touchPct: toPct(s.touched, s.total),
-        factor: legData[i].factor,
-      })),
-      total: {
-        touched: loopTouched,
-        avgReached: loopAvg,
-        total: loopTotal,
-        avgPct: toPct(loopAvg, loopTotal),
-        touchPct: toPct(loopTouched, loopTotal),
-        lowerBoundPct: Math.round(wilsonLowerBound(loopAvg, loopTotal) * 100),
-      },
+      lowSample: loop.total < 10,
+      legs: legTallies.map((t, i) => ({ ...t.result(), factor: legData[i].factor })),
+      total: { ...loop, lowerBoundPct: Math.round(loop.avgLowerBound * 100) },
     };
   }
 
@@ -288,13 +314,10 @@ const Poe2History = (() => {
 
     const warmupHrs = Math.min(12, Math.max(3, Math.floor(totalSpanHrs / 6)));
     const startTs = minTs + warmupHrs * HOUR;
-    const numBlocks = Math.floor((maxTs - startTs) / (WINDOW_HOURS * HOUR)) + 1;
 
-    let l1Avg = 0, l1Touch = 0, l2Avg = 0, l2Touch = 0, bothAvg = 0, bothTouch = 0, total = 0;
+    const [buyTally, sellTally, bothTally] = [0, 1, 2].map(() => createTally(history.latest_hour_ts));
 
-    for (let b = 0; b < numBlocks; b++) {
-      const bStart = startTs + b * WINDOW_HOURS * HOUR;
-      const bEnd = bStart + WINDOW_HOURS * HOUR;
+    for (const { bStart, bEnd } of blockSpans(startTs, maxTs)) {
       const a1 = priorMedianBefore(leg1Rows, bStart);
       const a2 = priorMedianBefore(leg2Rows, bStart);
       if (!(a1 > 0 && a2 > 0)) continue;
@@ -329,23 +352,15 @@ const Poe2History = (() => {
         }
       }
       if (!seen) continue;
-      total += 1;
-      if (first1A < Infinity) l1Avg += 1;
-      if (first1T < Infinity) l1Touch += 1;
-      if (hit2A) l2Avg += 1;
-      if (hit2T) l2Touch += 1;
-      if (seqBothA) bothAvg += 1;
-      if (seqBothT) bothTouch += 1;
+      const last = bEnd - HOUR;
+      buyTally.add(last, first1T < Infinity, first1A < Infinity);
+      sellTally.add(last, hit2T, hit2A);
+      bothTally.add(last, seqBothT, seqBothA);
     }
 
-    if (total < 4) return null;
-    const toPct = (hits) => Math.round((hits / total) * 100);
-    return {
-      lowSample: total < 10,
-      buy: { avgReached: l1Avg, touched: l1Touch, total, avgPct: toPct(l1Avg), touchPct: toPct(l1Touch) },
-      sell: { avgReached: l2Avg, touched: l2Touch, total, avgPct: toPct(l2Avg), touchPct: toPct(l2Touch) },
-      both: { avgReached: bothAvg, touched: bothTouch, total, avgPct: toPct(bothAvg), touchPct: toPct(bothTouch) },
-    };
+    const both = bothTally.result();
+    if (both.total < 4) return null;
+    return { lowSample: both.total < 10, buy: buyTally.result(), sell: sellTally.result(), both };
   }
 
   function findRowAtOffset(rows, latestTs, offsetHours) {

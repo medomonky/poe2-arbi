@@ -69,6 +69,8 @@ class TestHistoryJs(unittest.TestCase):
             with self.subTest(pair=c["pair_id"], direction=c["direction"]):
                 self.assertEqual((r["touched"], r["total"]), (c["hits"], c["total_windows"]))
                 self.assertAlmostEqual(r["lowerBound"] * 100, c["wilson_lb_pct"], delta=0.06)
+                self.assertEqual(r["strip"], c["hit_strip"])
+                self.assertAlmostEqual(r["touchPct"], c["recent_hit_pct"], delta=0.56)
 
     def test_touch_without_average_and_missing_pair(self):
         rows = [[1000 * 3600 + h * 3600, 380.0, 250.0 if h % 8 == 0 else 370.0, 390.0, 50, 19000, 0, 0, 0, 0]
@@ -80,6 +82,22 @@ class TestHistoryJs(unittest.TestCase):
         self.assertEqual(spiky["avgReached"], 0)
         self.assertEqual(never["touched"], 0)
         self.assertIsNone(missing)
+
+    def test_recent_hits_count_more_than_old_ones(self):
+        def pair(hit_hours):
+            return [[1000 * 3600 + h * 3600, 100.0, 80.0 if h in hit_hours else 99.0, 101.0, 50, 5000, 0, 0, 0, 0]
+                    for h in range(168)]
+        # 10 of the 20 blocks hit: only in the newest half, or only in the oldest half.
+        newest = pair({167 - 8 * b for b in range(10)})
+        oldest = pair({167 - 8 * b for b in range(10, 20)})
+        order = {"baseId": "a", "baseQty": 1, "quoteQty": 85, "minVolume": 1, "direction": "buy_dip"}
+        new, old = self.check({"latest_hour_ts": 1167 * 3600, "pairs": {"a|b": newest, "a|c": oldest}},
+                              [{**order, "quoteId": "b"}, {**order, "quoteId": "c"}])
+        self.assertEqual((new["touched"], new["total"], new["strip"]), (10, 20, "0" * 10 + "1" * 10))
+        self.assertEqual((old["touched"], old["total"], old["strip"]), (10, 20, "1" * 10 + "0" * 10))
+        self.assertGreater(new["touchPct"], 70)
+        self.assertLess(old["touchPct"], 26)
+        self.assertGreater(new["lowerBound"], old["lowerBound"] * 3)
 
     def test_tiny_order_is_judged_at_its_real_price(self):
         # 1 b for 3 a when 1 b is worth ~8.2 a: a terrible price, so not a "6% dip".

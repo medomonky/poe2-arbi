@@ -124,7 +124,36 @@ def orient_rows(rows: list[list[float | int]], invert: bool) -> list[list[float 
     return out
 
 
-def wilson_lower_bound(hits: int, n: int, z: float = 1.2816) -> float:
+# A price block loses half its weight every 48h, so recent hits count most.
+# Keep in sync with HALF_LIFE_HOURS in docs/history.js.
+HIT_HALF_LIFE_HOURS = 48.0
+
+
+def summarize_blocks(blocks: list[tuple[int, bool, bool]], latest_ts: int) -> dict[str, Any]:
+    """
+    Turn (last_hour_ts, touched, average_reached) per block, oldest first, into hit stats:
+      hits        plain count of touched blocks
+      strip       one character per block: 2 = hourly average got there, 1 = only a spike, 0 = no
+      recent_pct  share of touched blocks with recent ones weighing more
+      p_lb        conservative version of recent_pct (Wilson bound on the effective sample size)
+    """
+    weights = [0.5 ** (max(0, latest_ts - ts) / 3600.0 / HIT_HALF_LIFE_HOURS) for ts, _, _ in blocks]
+    total_w = sum(weights)
+    hits = sum(1 for _, touched, _ in blocks if touched)
+    strip = "".join("2" if avg else "1" if touched else "0" for _, touched, avg in blocks)
+    if total_w <= 0:
+        return {"hits": hits, "strip": strip, "recent_pct": 0.0, "p_lb": 0.0}
+    share = sum(w for w, (_, touched, _) in zip(weights, blocks) if touched) / total_w
+    n_eff = total_w * total_w / sum(w * w for w in weights)
+    return {
+        "hits": hits,
+        "strip": strip,
+        "recent_pct": share * 100.0,
+        "p_lb": wilson_lower_bound(share * n_eff, n_eff),
+    }
+
+
+def wilson_lower_bound(hits: float, n: float, z: float = 1.2816) -> float:
     """
     Wilson score lower confidence bound (default z=1.2816 -> 80% one-sided / 90% conservative).
     Prevents small-sample flukes (e.g. 1/2) from beating solid evidence (e.g. 10/21).
@@ -278,11 +307,12 @@ def _rolling_prior_median(rows: list[list[float | int]], end_idx: int, lookback_
 
 
 def _partition_windows(
-    rows: list[list[float | int]], window_hours: int
+    rows: list[list[float | int]], window_hours: int, latest_ts: int
 ) -> list[list[list[float | int]]]:
     """
     Partition sorted hourly rows into non-overlapping W-hour time buckets
     (skipping the first 12h so each bucket has a prior rolling anchor).
+    Buckets are counted back from latest_ts, so the newest one is always complete.
     """
     if len(rows) < 6:
         return []
@@ -292,9 +322,9 @@ def _partition_windows(
     for r in rows:
         if r[IDX_TS] < anchor_start:
             continue
-        b_id = (r[IDX_TS] - anchor_start) // (window_hours * 3600)
+        b_id = (latest_ts - r[IDX_TS]) // (window_hours * 3600)
         buckets.setdefault(int(b_id), []).append(r)
-    return [buckets[k] for k in sorted(buckets.keys()) if buckets[k]]
+    return [buckets[k] for k in sorted(buckets.keys(), reverse=True) if buckets[k]]
 
 
 def _suggest_base_qty(
@@ -520,7 +550,7 @@ def score_all_modes(
         # =====================================================================
         # MODE 2: PASSIVE LIMIT ORDERS (Non-overlapping 4h windows)
         # =====================================================================
-        windows_4h = _partition_windows(rows, window_hours=4)
+        windows_4h = _partition_windows(rows, 4, latest_ts)
         if len(windows_4h) >= 6 and hourly_vol_div >= 5.0:
             best_passive: dict[str, Any] | None = None
             min_fill_base = max(1, sample_base_qty)
@@ -529,7 +559,7 @@ def score_all_modes(
                 # Must beat integer tick width at suggested stack size
                 if (2.0 * half_spread * 100.0) <= (tick_pct_stack * 1.5):
                     continue
-                both_hits = 0
+                blocks: list[tuple[int, bool, bool]] = []
                 buy_hits = 0
                 sell_hits = 0
                 valid_w = 0
@@ -548,13 +578,16 @@ def score_all_modes(
                         buy_hits += 1
                     if hit_s:
                         sell_hits += 1
-                    if hit_b and hit_s:
-                        both_hits += 1
+                    avg_b = any(r[IDX_VWAP] <= tgt_buy and r[IDX_VOL_A] >= min_fill_base for r in w)
+                    avg_s = any(r[IDX_VWAP] >= tgt_sell and r[IDX_VOL_A] >= min_fill_base for r in w)
+                    blocks.append((w[-1][IDX_TS], hit_b and hit_s, avg_b and avg_s))
 
+                stats = summarize_blocks(blocks, latest_ts)
+                both_hits = stats["hits"]
                 if valid_w < 6 or both_hits < 2:
                     continue
 
-                p_lb = wilson_lower_bound(both_hits, valid_w)
+                p_lb = stats["p_lb"]
                 if p_lb <= 0.05:
                     continue
 
@@ -597,6 +630,8 @@ def score_all_modes(
                     "buy_hits": buy_hits,
                     "sell_hits": sell_hits,
                     "total_windows": valid_w,
+                    "hit_strip": stats["strip"],
+                    "recent_hit_pct": round(stats["recent_pct"], 1),
                     "wilson_lb_pct": round(p_lb * 100.0, 1),
                     "profit_quote": profit_quote,
                     "profit_chaos": round(profit_chaos, 2),
@@ -619,7 +654,7 @@ def score_all_modes(
         #   - "buy_dip"    (Trading UP: I Want Base -> LOW Gold risked on cancel!)
         #   - "sell_spike" (Breaking DOWN: I Want Quote -> Higher Gold risked)
         # =====================================================================
-        windows_8h = _partition_windows(rows, window_hours=8)
+        windows_8h = _partition_windows(rows, 8, latest_ts)
         if len(windows_8h) >= 4 and hourly_vol_div >= 3.0:
             min_fill_base = max(1, sample_base_qty)
 
@@ -628,7 +663,7 @@ def score_all_modes(
                 for dev in (0.06, 0.10, 0.15, 0.22, 0.30):
                     if (dev * 100.0) <= (tick_pct_stack * 1.5):
                         continue
-                    hits = 0
+                    blocks = []
                     valid_w = 0
                     for w in windows_8h:
                         first_idx = ts_to_idx[w[0][IDX_TS]]
@@ -639,16 +674,19 @@ def score_all_modes(
                         if direction == "buy_dip":
                             tgt = anchor * (1.0 - dev)
                             hit = any(r[IDX_PMIN] <= tgt and r[IDX_VOL_A] >= min_fill_base for r in w)
+                            avg = any(r[IDX_VWAP] <= tgt and r[IDX_VOL_A] >= min_fill_base for r in w)
                         else:
                             tgt = anchor * (1.0 + dev)
                             hit = any(r[IDX_PMAX] >= tgt and r[IDX_VOL_A] >= min_fill_base for r in w)
-                        if hit:
-                            hits += 1
+                            avg = any(r[IDX_VWAP] >= tgt and r[IDX_VOL_A] >= min_fill_base for r in w)
+                        blocks.append((w[-1][IDX_TS], hit, avg))
 
+                    stats = summarize_blocks(blocks, latest_ts)
+                    hits = stats["hits"]
                     if valid_w < 4 or hits < 2:
                         continue
 
-                    p_lb = wilson_lower_bound(hits, valid_w)
+                    p_lb = stats["p_lb"]
                     if p_lb <= 0.04:
                         continue
 
@@ -712,6 +750,8 @@ def score_all_modes(
                         "order_rate": round(order_rate, 4),
                         "hits": hits,
                         "total_windows": valid_w,
+                        "hit_strip": stats["strip"],
+                        "recent_hit_pct": round(stats["recent_pct"], 1),
                         "wilson_lb_pct": round(p_lb * 100.0, 1),
                         "upside_quote": upside_quote,
                         "upside_chaos": round(upside_chaos, 2),
