@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.best_trades import write_best_trades
 from scripts.league_archive import MAX_BACKFILL_HOURS, update_archive
 from scripts.scoring import IDX_TS, normalize_market_row, score_all_modes
 
@@ -285,7 +286,7 @@ def run_pipeline(
         f"has_new_hour={has_new_hour}, "
         f"rates: 1 Div = {opps['rates']['chaos_per_div']}c / {opps['rates']['ex_per_div']}ex)"
     )
-    update_archive(
+    archive = update_archive(
         active_league,
         pairs_map,
         active_catalog,
@@ -296,6 +297,7 @@ def run_pipeline(
         max_hours=archive_hours,
         delay=request_delay,
     )
+    write_best_trades(archive, active_catalog, newest_ts_seen // 3600, output_dir)
     write_github_output("changed", "true" if (has_new_hour or not skip_if_current) else "false")
     return opps
 

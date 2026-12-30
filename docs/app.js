@@ -26,6 +26,7 @@
   const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
   const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
 
+  const BEST_URL = IS_TEST ? "../data/best.json" : "./data/best.json";
   const LEAGUE_URL = IS_TEST ? "../data/league/" : "./data/league/";
 
   const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
@@ -51,7 +52,8 @@
   let activeMarketAbort = null;
   let currenciesById = new Map();
   let pairLookup = new Map();
-  let currentMode = "short_term"; // short_term | passive | overnight | loops
+  let bestStatus = "loading"; // loading | ready | error
+  let currentMode = "best"; // best | short_term | passive | overnight | loops
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
   let searchCurrencyId = null; // exact currency ID picked from Scout search suggestions
   let searchSuggestionIds = [];
@@ -270,6 +272,7 @@
 
       updateHeader();
       loadPriceHistory();
+      loadBestTrades();
       populateCalculatorSelects();
       renderOpportunities();
       recalcRoundTrip();
@@ -289,6 +292,47 @@
         activeMarketAbort = null;
       }
     }
+  }
+
+  /** The Best trades tab: orders replayed over the past week by scripts/best_trades.py. */
+  async function loadBestTrades() {
+    const data = marketData;
+    bestStatus = "loading";
+    try {
+      const resp = await fetch(`${BEST_URL}?t=${data.updated_at || data.latest_hour_ts}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const best = await resp.json();
+      if (data !== marketData) return;
+      marketData.bestTrack = best.track_record;
+      marketData.best = best.trades
+        .filter((t) => currenciesById.has(t.base_id) && currenciesById.has(t.quote_id))
+        .map((t) => ({
+          mode: "best",
+          base: currenciesById.get(t.base_id),
+          quote: currenciesById.get(t.quote_id),
+          buy_qty_base: t.qty,
+          buy_qty_quote: t.pay,
+          sell_qty_base: t.qty,
+          sell_qty_quote: t.get_back,
+          order_cost_div: t.cost_div,
+          target_spread_pct: t.profit_pct,
+          profit_div: t.profit_chaos / best.chaos_per_div,
+          past: t.past_week,
+          score: t.score,
+          latest_vwap: t.price_now,
+          trend_24h_pct: t.change_24h_pct ?? 0,
+          hourly_vol_base: t.item_sold_per_hour,
+          hourly_vol_quote: t.other_sold_per_hour,
+          hourly_vol_div: t.div_per_hour,
+          hours_active_24h: t.hours_active_24h,
+          sparkline: t.prices_24h,
+        }));
+      bestStatus = "ready";
+    } catch {
+      if (data !== marketData) return;
+      bestStatus = "error";
+    }
+    if (currentMode === "best") renderOpportunities();
   }
 
   function updateHeader() {
@@ -522,6 +566,15 @@
       "<strong>Overnight Long-Shots (8h windows):</strong> Recurring price wicks far from the 24h median. Gold is forfeited if cancelled unfilled in the morning — prioritize realistic recurring wicks &amp; low Gold-at-risk.",
   };
 
+  function getBestExplainer() {
+    const t = marketData?.bestTrack;
+    const record =
+      t && t.bought
+        ? ` The top 5 of each of the past ${t.days} days: ${t.bought} of ${t.picks} were bought, average result <strong>${t.avg_return_div_pct > 0 ? "+" : ""}${t.avg_return_div_pct}%</strong> in Divines, ${t.lost_money_in_div} lost money.`
+        : "";
+    return `<strong>Best trades:</strong> every pair, tested by placing the same two orders again and again over the past week.${record}`;
+  }
+
   function getLoopExplainer() {
     const age = getAgeInfo(marketData?.latest_hour_ts);
     const statusLine =
@@ -559,13 +612,13 @@
       const riskVer = item.is_trade_up ? bFee.verified : qFee.verified;
       return { bFee, qFee, verified, riskVer, goldRisked, goldExit, effGold, sortGold: goldRisked };
     }
-    if (item.mode === "passive") {
+    if (item.mode === "passive" || item.mode === "best") {
       const buyGold = item.buy_qty_base * bFee.fee;
       const sellGold = item.sell_qty_quote * qFee.fee;
       const rtGold = buyGold + sellGold;
       const effGold = Math.round(rtGold / pLb);
       const chaosPer1kEff = effGold > 0 ? (item.profit_chaos / effGold) * 1000 : 0;
-      return { bFee, qFee, verified, buyGold, sellGold, rtGold, effGold, chaosPer1kEff, sortGold: effGold };
+      return { bFee, qFee, verified, buyGold, sellGold, rtGold, effGold, chaosPer1kEff, sortGold: item.mode === "best" ? rtGold : effGold };
     }
     const buyGold = item.suggested_base_qty * bFee.fee;
     const sellGold = item.suggested_quote_qty * qFee.fee;
@@ -928,7 +981,7 @@
       expEl.classList.add("fresh-banner");
       if (age.level !== "fresh") expEl.classList.add(age.level);
     } else {
-      expEl.innerHTML = EXPLAINERS[currentMode];
+      expEl.innerHTML = currentMode === "best" ? getBestExplainer() : EXPLAINERS[currentMode];
     }
 
     const isOv = currentMode === "overnight";
@@ -953,6 +1006,11 @@
 
     const listEl = document.getElementById("cards-list");
     const items = getFilteredItems();
+
+    if (currentMode === "best" && bestStatus !== "ready") {
+      listEl.innerHTML = `<div class="empty-state">${bestStatus === "loading" ? "Loading the best trades…" : "Couldn't load the best trades. Tap ↻ to try again."}</div>`;
+      return;
+    }
 
     if (!items.length) {
       listEl.innerHTML = `<div class="empty-state">No opportunities match your current filters. Try raising your budget in ⚙ Settings or toggling off a filter chip.</div>`;
@@ -1150,6 +1208,44 @@
           ${sparkHtml}
           <div class="card-actions">
             <button type="button" class="btn-primary" data-open-calc="${idx}">Check Live Spread →</button>
+            <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
+          </div>
+        </article>`;
+    }
+
+    if (item.mode === "best") {
+      const p = item.past;
+      const pct = (x) => `${x > 0 ? "+" : ""}${fmtNum(x, 1)}%`;
+      return `
+        <article class="card">
+          ${headerHtml}
+          <div class="order-box">
+            <div class="order-line">
+              <span><strong>1. Buy:</strong> Want ${item.buy_qty_base} ${esc(item.base.short)} · Have ${item.buy_qty_quote} ${esc(item.quote.short)}</span>
+              <span class="order-gold">${fmtGold(gm.buyGold, bFee.verified)}</span>
+            </div>
+            <div class="order-line">
+              <span><strong>2. Sell:</strong> Want ${item.sell_qty_quote} ${esc(item.quote.short)} · Have ${item.sell_qty_base} ${esc(item.base.short)}</span>
+              <span class="order-gold">${fmtGold(gm.sellGold, qFee.verified)}</span>
+            </div>
+          </div>
+          <div class="metrics">
+            <div class="metric metric-wide metric-row">
+              <span class="metric-lbl">Profit if both fill</span>
+              <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.profit_div)} (${item.target_spread_pct}%)</span>
+            </div>
+            <div class="metric metric-wide">
+              <span class="metric-lbl">Same orders over the past week</span>
+              <div class="hit-head">
+                <span class="metric-val">Bought ${p.times_bought} of ${p.times_tried} times</span>
+                <span>average ${pct(p.avg_return_pct)} · worst ${pct(p.worst_return_pct)}</span>
+              </div>
+              <div class="hit-head"><span>Of those ${p.times_bought}: ${p.hit_target} hit the target, ${p.lost_money} lost money</span></div>
+            </div>
+          </div>
+          ${sparkHtml}
+          <div class="card-actions">
+            <button type="button" class="btn-primary" data-open-calc="${idx}">Open in Calculator</button>
             <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
           </div>
         </article>`;
@@ -1729,9 +1825,9 @@
       return;
     }
 
-    // Short-Term or Passive -> Round-Trip
+    // Best, Short-Term or Passive -> Round-Trip
     setActivePair(item.base.id, item.quote.id);
-    if (item.mode === "passive") {
+    if (item.mode === "passive" || item.mode === "best") {
       rt = {
         buyId: item.base.id,
         sellId: item.quote.id,

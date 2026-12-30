@@ -1,7 +1,7 @@
 // Live and test (/test/) versions share one origin, so each only touches its own caches.
 const IS_TEST = self.registration.scope.includes("/test/");
 const CACHE_PREFIX = IS_TEST ? "poe2-arb-test-" : "poe2-arb-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v23`;
+const CACHE_NAME = `${CACHE_PREFIX}v24`;
 const NETWORK_TIMEOUT_MS = 5000;
 const SHELL_ASSETS = [
   "./",

@@ -133,8 +133,8 @@ def update_archive(
     remote_url: str | None,
     max_hours: int = MAX_BACKFILL_HOURS,
     delay: float = 0.08,
-) -> None:
-    """Never raises: a problem here must not stop the hourly prices from being published."""
+) -> dict[str, Any] | None:
+    """Returns the updated archive. Never raises: a problem here must not stop the hourly prices from being published."""
     try:
         previous = None
         if remote_url:
@@ -150,5 +150,7 @@ def update_archive(
             f"[info] League archive: {files} pairs from hour {archive['first_hour']}, "
             f"complete={archive['complete']}, fetched {fetched} older hour(s)"
         )
+        return archive
     except Exception as e:  # noqa: BLE001
         print(f"[warn] League archive not updated: {e!r}", file=sys.stderr)
+        return None
