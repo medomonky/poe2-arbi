@@ -7,7 +7,7 @@
   <title>PoE 2 Arbi</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
   <script>
     // Test version (served from /test/): own name, icon and label so it can't be mistaken for the live app.
     if (location.pathname.includes("/test/")) {
@@ -449,6 +449,9 @@
   <!-- TREND POPOVER (hover on PC, tap on phone) -->
   <div id="trend-popover" class="trend-popover hidden" role="dialog" aria-label="Currency trend details"></div>
 
+  <!-- SHARED CALCULATOR CURRENCY PICKER DROPDOWN -->
+  <div id="calc-picker-menu" class="calc-picker-menu hidden" role="listbox" aria-label="Choose currency"></div>
+
   <!-- BOTTOM NAVIGATION (MOBILE THUMB-FRIENDLY) -->
   <nav class="bottom-nav" aria-label="Main navigation">
     <button class="nav-btn active" data-tab="opportunities">
@@ -461,7 +464,7 @@
     </button>
   </nav>
 
-  <script src="history.js?v=15"></script>
-  <script src="app.js?v=15"></script>
+  <script src="history.js?v=16"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>

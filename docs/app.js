@@ -7,8 +7,12 @@
   const STORAGE_PREFIX = IS_TEST ? "poe2arb_test_" : "poe2arb_";
 
   // Self-heal before any DOM access if stale HTTP-cached HTML is ever paired with this newer app.js.
-  if (!document.getElementById("search-combo") || !document.getElementById("rt-buy-id")) {
-    const reloadKey = `${STORAGE_PREFIX}html_sync_v15`;
+  if (
+    !document.getElementById("search-combo") ||
+    !document.getElementById("rt-buy-id") ||
+    !document.getElementById("calc-picker-menu")
+  ) {
+    const reloadKey = `${STORAGE_PREFIX}html_sync_v16`;
     try {
       if (!sessionStorage.getItem(reloadKey)) {
         sessionStorage.setItem(reloadKey, "1");
@@ -655,27 +659,27 @@
     return counts;
   }
 
-  function rankSearchCurrencies(rawQuery, counts) {
+  function rankCurrenciesByQuery(rawQuery, { counts = null, limit = 10 } = {}) {
     const all = marketData?.currencies || [];
     const q = rawQuery.trim().toLowerCase();
     if (!q) {
+      if (!counts) return limit ? all.slice(0, limit) : [...all];
       const hubPriority = new Map([
         [HUB_IDS.divine, 0],
         [HUB_IDS.chaos, 1],
         [HUB_IDS.exalted, 2],
       ]);
-      return [...all]
-        .sort((a, b) => {
-          const ca = counts.get(a.id) || 0;
-          const cb = counts.get(b.id) || 0;
-          const ha = hubPriority.has(a.id) ? hubPriority.get(a.id) : 99;
-          const hb = hubPriority.has(b.id) ? hubPriority.get(b.id) : 99;
-          if ((ca > 0) !== (cb > 0)) return cb - ca;
-          if (ha !== hb) return ha - hb;
-          if (cb !== ca) return cb - ca;
-          return a.name.localeCompare(b.name);
-        })
-        .slice(0, 8);
+      const sorted = [...all].sort((a, b) => {
+        const ca = counts.get(a.id) || 0;
+        const cb = counts.get(b.id) || 0;
+        const ha = hubPriority.has(a.id) ? hubPriority.get(a.id) : 99;
+        const hb = hubPriority.has(b.id) ? hubPriority.get(b.id) : 99;
+        if ((ca > 0) !== (cb > 0)) return cb - ca;
+        if (ha !== hb) return ha - hb;
+        if (cb !== ca) return cb - ca;
+        return a.name.localeCompare(b.name);
+      });
+      return limit ? sorted.slice(0, limit) : sorted;
     }
 
     const scored = [];
@@ -688,15 +692,20 @@
       else if (nameL.startsWith(q) || shortL.startsWith(q)) tier = 1;
       else if (words.some((w) => w.startsWith(q))) tier = 2;
       else if (nameL.includes(q) || shortL.includes(q)) tier = 3;
-      if (tier < 99) scored.push({ c, tier, count: counts.get(c.id) || 0 });
+      if (tier < 99) scored.push({ c, tier, count: counts ? counts.get(c.id) || 0 : 0 });
     }
     scored.sort((a, b) => {
       if (a.tier !== b.tier) return a.tier - b.tier;
-      if ((a.count > 0) !== (b.count > 0)) return b.count - a.count;
+      if (counts && (a.count > 0) !== (b.count > 0)) return b.count - a.count;
       if (a.c.name.length !== b.c.name.length) return a.c.name.length - b.c.name.length;
       return a.c.name.localeCompare(b.c.name);
     });
-    return scored.slice(0, 10).map((x) => x.c);
+    const list = scored.map((x) => x.c);
+    return limit ? list.slice(0, limit) : list;
+  }
+
+  function rankSearchCurrencies(rawQuery, counts) {
+    return rankCurrenciesByQuery(rawQuery, { counts, limit: rawQuery.trim() ? 10 : 8 });
   }
 
   function updateSearchClearUI() {
@@ -726,6 +735,16 @@
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
     searchActiveIdx = -1;
+  }
+
+  function scrollOptionIntoView(container, el) {
+    if (!container || !el) return;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight;
+    if (top < container.scrollTop) container.scrollTop = top;
+    else if (bottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = bottom - container.clientHeight;
+    }
   }
 
   function renderSearchSuggestions(open = true, overrideQuery = null) {
@@ -764,7 +783,7 @@
 
     if (searchActiveIdx >= 0 && searchActiveIdx < matches.length) {
       input.setAttribute("aria-activedescendant", `search-opt-${searchActiveIdx}`);
-      box.querySelector(`#search-opt-${searchActiveIdx}`)?.scrollIntoView({ block: "nearest" });
+      scrollOptionIntoView(box, box.querySelector(`#search-opt-${searchActiveIdx}`));
     } else {
       input.removeAttribute("aria-activedescendant");
     }
@@ -855,8 +874,20 @@
       }
     });
 
+    let searchMenuTouch = false;
+    box.addEventListener("pointerdown", () => {
+      searchMenuTouch = true;
+      setTimeout(() => { searchMenuTouch = false; }, 300);
+    });
+
     combo.addEventListener("focusout", (e) => {
-      if (!combo.contains(e.relatedTarget)) closeSearchSuggestions();
+      if (e.relatedTarget) {
+        if (!combo.contains(e.relatedTarget)) closeSearchSuggestions();
+      } else {
+        setTimeout(() => {
+          if (!searchMenuTouch && !combo.contains(document.activeElement)) closeSearchSuggestions();
+        }, 180);
+      }
     });
 
     // Prevent mouse blur before click without interfering with touch scrolling
@@ -1290,13 +1321,312 @@
     }
   }
 
+  const CALC_PICKER_IDS = ["rt-buy-id", "rt-sell-id", "ov-buy-id", "ov-sell-id", "loop-c0", "loop-c1", "loop-c2"];
+  const calcPickers = new Map();
+  const calcPickerState = { active: null, ids: [], activeIdx: -1, lastQuery: "" };
+
+  function syncCalcPickerDisplay(selectId) {
+    const p = calcPickers.get(selectId);
+    if (!p) return;
+    const c = currenciesById.get(p.sel.value);
+    p.input.value = c ? c.name : "";
+    if (c && c.icon) {
+      p.iconEl.src = c.icon;
+      p.iconEl.classList.remove("hidden");
+      p.input.classList.remove("no-icon");
+    } else {
+      p.iconEl.removeAttribute("src");
+      p.iconEl.classList.add("hidden");
+      p.input.classList.add("no-icon");
+    }
+  }
+
+  function setCalcSelectValue(selectId, cid) {
+    const sel = document.getElementById(selectId);
+    if (sel) sel.value = cid;
+    syncCalcPickerDisplay(selectId);
+  }
+
+  function positionCalcPickerMenu() {
+    const menu = document.getElementById("calc-picker-menu");
+    const p = calcPickerState.active;
+    if (!menu || !p || menu.classList.contains("hidden")) return;
+    const rect = p.wrap.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const vvTop = vv ? vv.offsetTop : 0;
+    const vvLeft = vv ? vv.offsetLeft : 0;
+    const vvW = vv ? vv.width : window.innerWidth;
+    const vvH = vv ? vv.height : window.innerHeight;
+    const vvBottom = vvTop + vvH;
+    const vvRight = vvLeft + vvW;
+    if (rect.bottom < vvTop || rect.top > vvBottom) {
+      closeCalcPickerMenu(true);
+      return;
+    }
+    const margin = 10;
+    const spaceBelow = Math.max(0, vvBottom - rect.bottom - margin - 6);
+    const spaceAbove = Math.max(0, rect.top - vvTop - margin - 6);
+    const openBelow = spaceBelow >= 150 || spaceBelow >= spaceAbove;
+    const maxH = Math.max(96, Math.min(260, Math.floor(openBelow ? spaceBelow : spaceAbove)));
+    menu.style.maxHeight = `${maxH}px`;
+
+    const popW = menu.offsetWidth || Math.min(296, vvW - margin * 2);
+    const popH = Math.min(menu.scrollHeight || maxH, maxH);
+    const left = Math.max(vvLeft + margin, Math.min(vvRight - popW - margin, rect.left));
+    const top = openBelow
+      ? rect.bottom + 6
+      : Math.max(vvTop + margin, rect.top - popH - 6);
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  function closeCalcPickerMenu(revertInput = true) {
+    const menu = document.getElementById("calc-picker-menu");
+    const p = calcPickerState.active;
+    if (p) {
+      p.wrap.classList.remove("is-open");
+      p.input.setAttribute("aria-expanded", "false");
+      p.input.removeAttribute("aria-activedescendant");
+      if (revertInput) syncCalcPickerDisplay(p.selectId);
+    }
+    calcPickerState.active = null;
+    calcPickerState.ids = [];
+    calcPickerState.activeIdx = -1;
+    calcPickerState.lastQuery = "";
+    menu?.classList.add("hidden");
+  }
+
+  function renderCalcPickerMenu(query) {
+    const menu = document.getElementById("calc-picker-menu");
+    const p = calcPickerState.active;
+    if (!menu || !p || !marketData) return;
+
+    calcPickerState.lastQuery = query;
+    const matches = rankCurrenciesByQuery(query, { counts: null, limit: query.trim() ? 12 : 0 });
+    calcPickerState.ids = matches.map((c) => c.id);
+    if (calcPickerState.activeIdx >= matches.length) calcPickerState.activeIdx = matches.length - 1;
+
+    const currentId = p.sel.value;
+    if (!matches.length) {
+      menu.innerHTML = `<div class="search-opt-hint">No matching currency found.</div>`;
+    } else {
+      const hint = !query.trim() ? `<div class="search-opt-hint">Type to filter or pick a currency</div>` : "";
+      const rows = matches
+        .map((c, idx) => {
+          const activeCls = idx === calcPickerState.activeIdx ? " active" : "";
+          const curCls = c.id === currentId ? " is-current" : "";
+          const iconHtml = c.icon ? `<img src="${esc(c.icon)}" alt="" />` : "";
+          const checkHtml = c.id === currentId ? `<span class="calc-picker-check">✓</span>` : "";
+          return `<button type="button" id="calc-pick-opt-${idx}" class="search-opt${activeCls}${curCls}" role="option" aria-selected="${idx === calcPickerState.activeIdx}" data-calc-pick="${esc(c.id)}">
+            ${iconHtml}
+            <span class="search-opt-name">${esc(c.name)}<span class="search-opt-short">${esc(c.short)}</span></span>
+            ${checkHtml}
+          </button>`;
+        })
+        .join("");
+      menu.innerHTML = hint + rows;
+    }
+
+    if (calcPickerState.activeIdx >= 0 && calcPickerState.activeIdx < matches.length) {
+      p.input.setAttribute("aria-activedescendant", `calc-pick-opt-${calcPickerState.activeIdx}`);
+      scrollOptionIntoView(menu, menu.querySelector(`#calc-pick-opt-${calcPickerState.activeIdx}`));
+    } else {
+      p.input.removeAttribute("aria-activedescendant");
+    }
+
+    menu.classList.remove("hidden");
+    p.wrap.classList.add("is-open");
+    p.input.setAttribute("aria-expanded", "true");
+    positionCalcPickerMenu();
+  }
+
+  function openCalcPickerMenu(p, query) {
+    if (calcPickerState.active && calcPickerState.active !== p) {
+      closeCalcPickerMenu(true);
+    }
+    calcPickerState.active = p;
+    calcPickerState.activeIdx = -1;
+    renderCalcPickerMenu(query);
+  }
+
+  function selectCalcPickerCurrency(cid, blurInput = true) {
+    const p = calcPickerState.active;
+    if (!p || !currenciesById.has(cid)) return;
+    const changed = p.sel.value !== cid;
+    p.sel.value = cid;
+    syncCalcPickerDisplay(p.selectId);
+    closeCalcPickerMenu(false);
+    if (blurInput) p.input.blur();
+    if (changed) {
+      p.sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+
+  function wireCalcCurrencyPickers() {
+    const menu = document.getElementById("calc-picker-menu");
+    if (!menu) return;
+
+    let menuPointerActive = false;
+    menu.addEventListener("pointerdown", () => {
+      menuPointerActive = true;
+      setTimeout(() => { menuPointerActive = false; }, 300);
+    });
+
+    const reopenQueryFor = (p) => {
+      const cur = currenciesById.get(p.sel.value);
+      return cur && p.input.value === cur.name ? "" : p.input.value;
+    };
+
+    for (const selectId of CALC_PICKER_IDS) {
+      const sel = document.getElementById(selectId);
+      if (!sel || calcPickers.has(selectId)) continue;
+
+      sel.classList.add("hidden");
+      sel.tabIndex = -1;
+      sel.setAttribute("aria-hidden", "true");
+
+      const wrap = document.createElement("div");
+      wrap.className = "curr-pick-wrap";
+
+      const iconEl = document.createElement("img");
+      iconEl.className = "curr-pick-icon hidden";
+      iconEl.alt = "";
+
+      const input = document.createElement("input");
+      input.type = "search";
+      input.id = `${selectId}-pick`;
+      input.className = "curr-pick-input no-icon";
+      input.autocomplete = "off";
+      input.placeholder = "Search currency…";
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-expanded", "false");
+      input.setAttribute("aria-controls", "calc-picker-menu");
+
+      const caret = document.createElement("span");
+      caret.className = "curr-pick-caret";
+      caret.setAttribute("aria-hidden", "true");
+      caret.textContent = "▾";
+
+      wrap.append(iconEl, input, caret);
+      sel.insertAdjacentElement("afterend", wrap);
+
+      const lbl = document.querySelector(`label[for="${selectId}"]`);
+      if (lbl) lbl.setAttribute("for", input.id);
+
+      const picker = { selectId, sel, wrap, iconEl, input };
+      calcPickers.set(selectId, picker);
+
+      input.addEventListener("focus", () => {
+        if (!marketData) return;
+        input.select();
+        openCalcPickerMenu(picker, "");
+      });
+
+      input.addEventListener("click", () => {
+        if (!marketData) return;
+        if (calcPickerState.active !== picker || menu.classList.contains("hidden")) {
+          openCalcPickerMenu(picker, reopenQueryFor(picker));
+        }
+      });
+
+      input.addEventListener("input", () => {
+        if (!marketData) return;
+        iconEl.classList.add("hidden");
+        input.classList.add("no-icon");
+        if (calcPickerState.active !== picker) {
+          openCalcPickerMenu(picker, input.value);
+        } else {
+          calcPickerState.activeIdx = -1;
+          renderCalcPickerMenu(input.value);
+        }
+      });
+
+      input.addEventListener("keydown", (e) => {
+        const isOpen = calcPickerState.active === picker && !menu.classList.contains("hidden");
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (!isOpen) openCalcPickerMenu(picker, reopenQueryFor(picker));
+          if (calcPickerState.ids.length) {
+            calcPickerState.activeIdx =
+              e.key === "ArrowDown"
+                ? (calcPickerState.activeIdx + 1) % calcPickerState.ids.length
+                : calcPickerState.activeIdx <= 0
+                ? calcPickerState.ids.length - 1
+                : calcPickerState.activeIdx - 1;
+            renderCalcPickerMenu(calcPickerState.lastQuery);
+          }
+        } else if (e.key === "Enter") {
+          if (isOpen) {
+            e.preventDefault();
+            if (calcPickerState.activeIdx >= 0 && calcPickerState.ids[calcPickerState.activeIdx]) {
+              selectCalcPickerCurrency(calcPickerState.ids[calcPickerState.activeIdx], true);
+            } else if (calcPickerState.lastQuery.trim() && calcPickerState.ids.length) {
+              selectCalcPickerCurrency(calcPickerState.ids[0], true);
+            } else {
+              closeCalcPickerMenu(true);
+              input.blur();
+            }
+          }
+        } else if (e.key === "Escape") {
+          if (isOpen) {
+            e.preventDefault();
+            closeCalcPickerMenu(true);
+            input.blur();
+          }
+        }
+      });
+
+      wrap.addEventListener("focusout", (e) => {
+        if (calcPickerState.active !== picker) return;
+        if (e.relatedTarget) {
+          if (!wrap.contains(e.relatedTarget) && !menu.contains(e.relatedTarget)) {
+            closeCalcPickerMenu(true);
+          }
+        } else {
+          setTimeout(() => {
+            if (calcPickerState.active === picker && !menuPointerActive && document.activeElement !== input) {
+              closeCalcPickerMenu(true);
+            }
+          }, 180);
+        }
+      });
+    }
+
+    // Prevent mouse blur before click without blocking touch scroll inside the menu
+    menu.addEventListener("mousedown", (e) => {
+      if (e.target.closest("[data-calc-pick]")) e.preventDefault();
+    });
+
+    menu.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-calc-pick]");
+      if (!btn) return;
+      menuPointerActive = false;
+      selectCalcPickerCurrency(btn.getAttribute("data-calc-pick"), true);
+    });
+
+    document.addEventListener("pointerdown", (e) => {
+      const p = calcPickerState.active;
+      if (!p || menu.classList.contains("hidden")) return;
+      if (menu.contains(e.target) || p.wrap.contains(e.target)) return;
+      closeCalcPickerMenu(true);
+    });
+
+    window.addEventListener("resize", positionCalcPickerMenu);
+    window.addEventListener("scroll", positionCalcPickerMenu, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", positionCalcPickerMenu);
+      window.visualViewport.addEventListener("scroll", positionCalcPickerMenu);
+    }
+  }
+
   function populateCalculatorSelects() {
     if (!marketData) return;
     const optsName = marketData.currencies
       .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
       .join("");
 
-    ["rt-buy-id", "rt-sell-id", "ov-buy-id", "ov-sell-id", "loop-c0", "loop-c1", "loop-c2"].forEach((id) => {
+    CALC_PICKER_IDS.forEach((id) => {
       document.getElementById(id).innerHTML = optsName;
     });
 
@@ -1399,6 +1729,7 @@
   }
 
   function setCalcMode(mode) {
+    closeCalcPickerMenu(true);
     calcMode = mode;
     document.querySelectorAll("[data-calc-mode]").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-calc-mode") === mode);
@@ -1472,8 +1803,8 @@
     const buyC = currenciesById.get(rt.buyId);
     const sellC = currenciesById.get(rt.sellId);
     if (!buyC || !sellC) return;
-    document.getElementById("rt-buy-id").value = rt.buyId;
-    document.getElementById("rt-sell-id").value = rt.sellId;
+    setCalcSelectValue("rt-buy-id", rt.buyId);
+    setCalcSelectValue("rt-sell-id", rt.sellId);
     document.getElementById("rt-buy-qty").value = rt.buyQty >= 1 ? rt.buyQty : "";
     document.getElementById("rt-pay-qty").value = rt.payQty >= 1 ? rt.payQty : "";
     document.getElementById("rt-recv-qty").value = rt.recvQty >= 1 ? rt.recvQty : "";
@@ -1814,8 +2145,8 @@
 
   function renderOvernightInputs() {
     const [pricier, cheaper] = ovByValue();
-    document.getElementById("ov-buy-id").value = ov.buyId;
-    document.getElementById("ov-sell-id").value = ov.sellId;
+    setCalcSelectValue("ov-buy-id", ov.buyId);
+    setCalcSelectValue("ov-sell-id", ov.sellId);
     document.getElementById("ov-buy-qty").value = ov.buyQty || "";
     document.getElementById("ov-sell-qty").value = ov.sellQty || "";
     document.getElementById("ov-market").value = ov.marketManual ? ov.market : fmtInputRate(ov.market);
@@ -2061,9 +2392,9 @@
     if (cs.some((c) => !c)) return;
     const [c0, c1, c2] = cs;
 
-    document.getElementById("loop-c0").value = c0.id;
-    document.getElementById("loop-c1").value = c1.id;
-    document.getElementById("loop-c2").value = c2.id;
+    setCalcSelectValue("loop-c0", c0.id);
+    setCalcSelectValue("loop-c1", c1.id);
+    setCalcSelectValue("loop-c2", c2.id);
     for (let i = 0; i < 4; i++) {
       document.getElementById(`loop-q${i}`).value = loopState.q[i] >= 1 ? loopState.q[i] : "";
     }
@@ -2491,6 +2822,7 @@
   // NAVIGATION & SETTINGS
   // =========================================================================
   function switchTab(tabName) {
+    closeCalcPickerMenu(true);
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tabName}`);
     });
@@ -2583,6 +2915,7 @@
     });
 
     wireHubTrendPopovers();
+    wireCalcCurrencyPickers();
     wireRoundTrip();
     wireOvernight();
     wireLoop();

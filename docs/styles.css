@@ -1440,11 +1440,106 @@ input:focus, select:focus {
   min-width: 0;
 }
 
-.ov-box input {
+.ov-box input[type="number"] {
   margin-top: 6px;
   text-align: center;
   font-size: 20px;
   font-weight: 700;
+}
+
+/* SEARCHABLE CURRENCY PICKER INSIDE CALCULATORS */
+.curr-pick-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.curr-pick-icon {
+  position: absolute;
+  left: 8px;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.curr-pick-wrap input.curr-pick-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 7px 22px 7px 30px;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.curr-pick-wrap input.curr-pick-input.no-icon {
+  padding-left: 10px;
+}
+
+.curr-pick-wrap input.curr-pick-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.curr-pick-wrap.is-open input.curr-pick-input {
+  border-color: var(--gold);
+}
+
+.curr-pick-caret {
+  position: absolute;
+  right: 7px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.calc-picker-menu {
+  position: fixed;
+  z-index: 42;
+  width: min(296px, calc(100vw - 24px));
+  background: #171c28;
+  border: 1px solid #35415c;
+  border-radius: 11px;
+  padding: 4px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.calc-picker-menu .search-opt.is-current {
+  border: 1px solid rgba(229, 180, 84, 0.4);
+  background: rgba(229, 180, 84, 0.09);
+}
+
+.calc-picker-check {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+  margin-left: auto;
+}
+
+@media (pointer: coarse) {
+  .curr-pick-wrap input.curr-pick-input {
+    font-size: 16px;
+    padding: 7px 18px 7px 28px;
+  }
+  .curr-pick-wrap input.curr-pick-input.no-icon {
+    padding-left: 10px;
+  }
+  .curr-pick-icon {
+    left: 7px;
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .ov-market {
