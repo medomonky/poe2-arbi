@@ -152,6 +152,33 @@ class TestHistoryJs(unittest.TestCase):
         self.assertEqual(sim["total"]["touchPct"], 100)
         self.assertEqual(seq["total"]["touchPct"], 0)
 
+    def test_round_trip_both_sides_hit_and_impossible_spread(self):
+        base_ts = 1000 * 3600
+        # Pair a|b: 1 a = 20 b average, oscillating 18..22 every hour
+        rows = [[base_ts + h * 3600, 20.0, 18.0, 22.0, 500, 10000, 0, 0, 0, 0] for h in range(100)]
+        history = {"latest_hour_ts": base_ts + 99 * 3600, "pairs": {"a|b": rows}}
+        script = (
+            f"const H=require({json.dumps(str(ROOT / 'docs' / 'history.js'))});"
+            "const {history,cases}=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+            "console.log(JSON.stringify(cases.map(c=>H.checkRoundTrip(history,c))))"
+        )
+        cases = [
+            # Buy 1 a for 19 b (within 18..22), sell 1 a for 21 b (within 18..22) -> spikes hit 100%
+            {"buyId": "a", "sellId": "b", "buyQty": 1, "payQty": 19, "receiveQty": 21},
+            # Buy 1 a for 15 b (never reached), sell 1 a for 25 b (never reached) -> 0%
+            {"buyId": "a", "sellId": "b", "buyQty": 1, "payQty": 15, "receiveQty": 25},
+        ]
+        out = subprocess.run(
+            ["node", "-e", script], input=json.dumps({"history": history, "cases": cases}),
+            capture_output=True, text=True, check=True,
+        )
+        realistic, impossible = json.loads(out.stdout)
+        self.assertEqual(realistic["buy"]["touchPct"], 100)
+        self.assertEqual(realistic["sell"]["touchPct"], 100)
+        self.assertEqual(realistic["both"]["touchPct"], 100)
+        self.assertEqual(realistic["both"]["avgPct"], 0)
+        self.assertEqual(impossible["both"]["touchPct"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

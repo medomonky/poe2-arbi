@@ -254,7 +254,101 @@ const Poe2History = (() => {
     };
   }
 
-  return { checkOrder, checkLoop };
+  /**
+   * Evaluate fill probability for a 2-leg Round-Trip flip across aligned 8h blocks:
+   *   Leg 1 (buy low):  give payQty of sellId -> want buyQty of buyId
+   *   Leg 2 (sell back): give buyQty of buyId -> want receiveQty of sellId
+   * Counts blocks where Leg 1 hit, Leg 2 hit, and BOTH hit in the same 8h block.
+   */
+  function checkRoundTrip(history, { buyId, sellId, buyQty, payQty, receiveQty }) {
+    if (!history || !buyId || !sellId || buyId === sellId) return null;
+    if (!(buyQty >= 1 && payQty >= 1 && receiveQty >= 1)) return null;
+    const pairs = history.pairs || {};
+    const leg1Rows = getDirectedRows(pairs, sellId, buyId);
+    const leg2Rows = getDirectedRows(pairs, buyId, sellId);
+    if (leg1Rows.length < 6 || leg2Rows.length < 6) return null;
+
+    const r1Recent = leg1Rows.filter((r) => r.ts > history.latest_hour_ts - 24 * HOUR);
+    const r2Recent = leg2Rows.filter((r) => r.ts > history.latest_hour_ts - 24 * HOUR);
+    if (r1Recent.length < 4 || r2Recent.length < 4) return null;
+
+    const med1 = median(r1Recent.map((r) => r.avg));
+    const med2 = median(r2Recent.map((r) => r.avg));
+    if (!(med1 > 0 && med2 > 0)) return null;
+
+    const factor1 = (buyQty / payQty) / med1;
+    const factor2 = (receiveQty / buyQty) / med2;
+    const byTs1 = new Map(leg1Rows.map((r) => [r.ts, r]));
+    const byTs2 = new Map(leg2Rows.map((r) => [r.ts, r]));
+
+    const minTs = Math.max(leg1Rows[0].ts, leg2Rows[0].ts);
+    const maxTs = Math.min(leg1Rows[leg1Rows.length - 1].ts, leg2Rows[leg2Rows.length - 1].ts);
+    const totalSpanHrs = Math.floor((maxTs - minTs) / HOUR) + 1;
+    if (totalSpanHrs < 16) return null;
+
+    const warmupHrs = Math.min(12, Math.max(3, Math.floor(totalSpanHrs / 6)));
+    const startTs = minTs + warmupHrs * HOUR;
+    const numBlocks = Math.floor((maxTs - startTs) / (WINDOW_HOURS * HOUR)) + 1;
+
+    let l1Avg = 0, l1Touch = 0, l2Avg = 0, l2Touch = 0, bothAvg = 0, bothTouch = 0, total = 0;
+
+    for (let b = 0; b < numBlocks; b++) {
+      const bStart = startTs + b * WINDOW_HOURS * HOUR;
+      const bEnd = bStart + WINDOW_HOURS * HOUR;
+      const a1 = priorMedianBefore(leg1Rows, bStart);
+      const a2 = priorMedianBefore(leg2Rows, bStart);
+      if (!(a1 > 0 && a2 > 0)) continue;
+
+      const t1 = a1 * factor1;
+      const t2 = a2 * factor2;
+      const eps1 = t1 * 1e-7;
+      const eps2 = t2 * 1e-7;
+
+      let seen = false;
+      let first1A = Infinity, first1T = Infinity;
+      let hit2A = false, hit2T = false;
+      let seqBothA = false, seqBothT = false;
+      for (let t = bStart; t < bEnd; t += HOUR) {
+        const row1 = byTs1.get(t);
+        const row2 = byTs2.get(t);
+        if (!row1 || !row2) continue;
+        seen = true;
+        if (row1.volFrom >= payQty) {
+          if (row1.best >= t1 - eps1 && first1T === Infinity) first1T = t;
+          if (row1.avg >= t1 - eps1 && first1A === Infinity) first1A = t;
+        }
+        if (row2.volFrom >= buyQty) {
+          if (row2.best >= t2 - eps2) {
+            hit2T = true;
+            if (t >= first1T) seqBothT = true;
+          }
+          if (row2.avg >= t2 - eps2) {
+            hit2A = true;
+            if (t >= first1A) seqBothA = true;
+          }
+        }
+      }
+      if (!seen) continue;
+      total += 1;
+      if (first1A < Infinity) l1Avg += 1;
+      if (first1T < Infinity) l1Touch += 1;
+      if (hit2A) l2Avg += 1;
+      if (hit2T) l2Touch += 1;
+      if (seqBothA) bothAvg += 1;
+      if (seqBothT) bothTouch += 1;
+    }
+
+    if (total < 4) return null;
+    const toPct = (hits) => Math.round((hits / total) * 100);
+    return {
+      lowSample: total < 10,
+      buy: { avgReached: l1Avg, touched: l1Touch, total, avgPct: toPct(l1Avg), touchPct: toPct(l1Touch) },
+      sell: { avgReached: l2Avg, touched: l2Touch, total, avgPct: toPct(l2Avg), touchPct: toPct(l2Touch) },
+      both: { avgReached: bothAvg, touched: bothTouch, total, avgPct: toPct(bothAvg), touchPct: toPct(bothTouch) },
+    };
+  }
+
+  return { checkOrder, checkRoundTrip, checkLoop };
 })();
 
 if (typeof module !== "undefined") module.exports = Poe2History;

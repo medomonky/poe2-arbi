@@ -1260,6 +1260,67 @@ input:focus, select:focus {
   margin: 10px 0 8px;
 }
 
+.loop-tools-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.loop-tools-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.calc-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.calc-subhint {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.loop-fee-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.loop-fee-grid label span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.rt-prob-legs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.metric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.floor-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+
+.floor-pill.pos { background: var(--green-dim); color: var(--green); }
+.floor-pill.bad { background: var(--red-dim); color: var(--red); }
+
 /* LIVE / TEST SWITCH IN SETTINGS */
 .version-link {
   display: block;

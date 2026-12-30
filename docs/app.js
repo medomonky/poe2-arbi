@@ -22,7 +22,6 @@
     loopFloorOnly: true,
     loopSimultaneous: false,
     hideHeavyQueues: false,
-    rateStyle: "ratio", // ratio | decimal
     showOvernightGold: false, // the two gold blocks on Overnight cards
   };
 
@@ -31,14 +30,23 @@
   let pairLookup = new Map();
   let currentMode = "short_term"; // short_term | passive | overnight | loops
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
-  let priceHistory = null; // 7 days of hourly prices, loaded when the Overnight calculator opens
+  let priceHistory = null; // 7 days of hourly prices, shared by all 3 calculators
   let historyStatus = "idle"; // idle | loading | ready | error
-  // Overnight calculator: what you type in the game's Buying and Selling boxes.
+
+  // Single source of truth for the active currency pair across all 3 calculator modes:
+  // buyId = "Buying" (left green box), sellId = "Selling" (right amber box).
+  let activePair = { buyId: "", sellId: "" };
+
+  // Round-Trip calculator: 2 chained trades (Buy low -> Sell back).
+  let rt = { buyId: "", sellId: "", buyQty: 1, payQty: 20, recvQty: 22 };
+
+  // Overnight calculator: 1 trade (Buying / Selling boxes like the game).
   // market = how many of the cheaper item you normally get for 1 of the pricier one.
   let ov = { buyId: "", sellId: "", buyQty: 1, sellQty: 1, market: 0, marketManual: false };
   let loopExec = "sequential"; // sequential | simultaneous
 
   // 3-Leg Loop calculator state: A -> B -> C -> A with 4 whole amounts [startA, buyB, buyC, endA].
+  // Step 1 is Buying ids[1] / Selling ids[0].
   let loopState = {
     ids: ["", "", ""],
     q: [40, 6, 2, 42],
@@ -197,10 +205,11 @@
       }
 
       updateHeader();
-      if (calcMode === "overnight" || calcMode === "loop") loadPriceHistory();
+      loadPriceHistory();
       populateCalculatorSelects();
       renderOpportunities();
-      recalcLive();
+      recalcRoundTrip();
+      recalcOvernight();
       recalcLoop();
     } catch (err) {
       ageEl.textContent = "Offline / Error";
@@ -691,162 +700,124 @@
   }
 
   // =========================================================================
-  // TAB 2: LIVE CALCULATOR (2-WAY & 3-LEG LOOP + ANGE RATIO INPUT)
+  // TAB 2: UNIFIED CALCULATOR (Round-Trip, Overnight, 3-Leg Loop)
   // =========================================================================
+  function pickThirdCurrency(excludeA, excludeB, preferred = "") {
+    if (preferred && preferred !== excludeA && preferred !== excludeB && currenciesById.has(preferred)) {
+      return preferred;
+    }
+    const hubOrder = [
+      "Metadata/Items/Currency/CurrencyModValues",
+      "Metadata/Items/Currency/CurrencyRerollRare",
+      "Metadata/Items/Currency/CurrencyAddModToRare",
+      "Metadata/Items/Currency/CurrencyRemoveMod",
+      "Metadata/Items/Currency/CurrencyAddSkillGemSocket5",
+    ];
+    for (const h of hubOrder) {
+      if (h !== excludeA && h !== excludeB && currenciesById.has(h)) return h;
+    }
+    for (const id of currenciesById.keys()) {
+      if (id !== excludeA && id !== excludeB) return id;
+    }
+    return "";
+  }
+
+  function setActivePair(buyId, sellId) {
+    if (!buyId || !sellId || buyId === sellId) return;
+    activePair = { buyId, sellId };
+  }
+
+  function syncModeToActivePair(mode) {
+    if (!activePair.buyId || !activePair.sellId) return;
+    const { buyId, sellId } = activePair;
+
+    if (mode === "roundtrip") {
+      if (rt.buyId === buyId && rt.sellId === sellId) {
+        renderRoundTripInputs();
+      } else if (rt.buyId === sellId && rt.sellId === buyId) {
+        swapRoundTrip(false);
+      } else {
+        rt.buyId = buyId;
+        rt.sellId = sellId;
+        suggestRoundTripAmounts();
+        renderRoundTripInputs();
+      }
+      return;
+    }
+
+    if (mode === "overnight") {
+      if (ov.buyId === buyId && ov.sellId === sellId) {
+        renderOvernightInputs();
+      } else if (ov.buyId === sellId && ov.sellId === buyId) {
+        swapOvernight(false);
+      } else {
+        ov.buyId = buyId;
+        ov.sellId = sellId;
+        resetOvernightMarket();
+        suggestOvernightAmounts(false);
+        renderOvernightInputs();
+      }
+      return;
+    }
+
+    if (mode === "loop") {
+      // Loop Step 1 is Buying = ids[1], Selling = ids[0]
+      if (loopState.ids[1] === buyId && loopState.ids[0] === sellId) {
+        renderLoopInputs();
+      } else if (loopState.ids[1] === sellId && loopState.ids[0] === buyId) {
+        swapLoopStep1(false);
+      } else {
+        const third = pickThirdCurrency(sellId, buyId, loopState.ids[2]);
+        loopState.ids = [sellId, buyId, third];
+        resetLoopFromRef();
+      }
+    }
+  }
+
   function populateCalculatorSelects() {
     if (!marketData) return;
-    const opts = marketData.currencies
-      .map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.short)})</option>`)
-      .join("");
-
-    const baseSel = document.getElementById("calc-base");
-    const quoteSel = document.getElementById("calc-quote");
-    const prevBase = baseSel.value;
-    const prevQuote = quoteSel.value;
-    baseSel.innerHTML = opts;
-    quoteSel.innerHTML = opts;
-    baseSel.value = prevBase || "Metadata/Items/Currency/CurrencyModValues";
-    quoteSel.value = prevQuote || "Metadata/Items/Currency/CurrencyRerollRare";
-
-    const l0 = document.getElementById("loop-c0");
-    const l1 = document.getElementById("loop-c1");
-    const l2 = document.getElementById("loop-c2");
     const optsName = marketData.currencies
       .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
       .join("");
-    l0.innerHTML = optsName;
-    l1.innerHTML = optsName;
-    l2.innerHTML = optsName;
+
+    ["rt-buy-id", "rt-sell-id", "ov-buy-id", "ov-sell-id", "loop-c0", "loop-c1", "loop-c2"].forEach((id) => {
+      document.getElementById(id).innerHTML = optsName;
+    });
+
     const allIds = (marketData.currencies || []).map((c) => c.id);
     const pick = (preferred, fallbackIdx) =>
       currenciesById.has(preferred) ? preferred : (allIds[fallbackIdx] || allIds[0] || "");
-    if (!currenciesById.has(baseSel.value)) baseSel.value = pick("", 0);
-    if (!currenciesById.has(quoteSel.value)) quoteSel.value = pick("", 1);
 
-    const needsLoopInit =
-      loopState.ids.some((id) => !currenciesById.has(id)) || new Set(loopState.ids).size !== 3;
-    if (needsLoopInit) {
-      const taken = new Set();
-      const pickUnique = (preferred) => {
-        if (currenciesById.has(preferred) && !taken.has(preferred)) {
-          taken.add(preferred);
-          return preferred;
-        }
-        const free = allIds.find((id) => !taken.has(id)) || allIds[0] || "";
-        taken.add(free);
-        return free;
-      };
-      loopState.ids = [
-        pickUnique("Metadata/Items/Currency/CurrencyRerollRare"),
-        pickUnique("Metadata/Items/Currency/CurrencyAddSkillGemSocket5"),
-        pickUnique("Metadata/Items/Currency/CurrencyModValues"),
-      ];
+    if (!currenciesById.has(activePair.buyId) || !currenciesById.has(activePair.sellId) || activePair.buyId === activePair.sellId) {
+      const defBuy = pick("Metadata/Items/Currency/CurrencyModValues", 0);
+      const defSell = pick("Metadata/Items/Currency/CurrencyRerollRare", 1);
+      activePair = { buyId: defBuy, sellId: defSell === defBuy ? (allIds.find((x) => x !== defBuy) || defBuy) : defSell };
     }
 
-    applyRateStyleUI();
-    syncCalculatorRef(false);
-    initOvernight();
-    if (needsLoopInit) resetLoopFromRef();
-    else renderLoopInputs();
-  }
-
-  function applyRateStyleUI() {
-    const isRatio = settings.rateStyle === "ratio";
-    document.querySelectorAll("[data-rate-style]").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-rate-style") === settings.rateStyle);
-    });
-    document.getElementById("two-way-ratio").classList.toggle("hidden", !isRatio);
-    document.getElementById("two-way-decimal").classList.toggle("hidden", isRatio);
-    recalcLive();
-  }
-
-  function setTwoWayRates(bidQ, bidB, askQ, askB) {
-    document.getElementById("calc-bid-q").value = bidQ;
-    document.getElementById("calc-bid-b").value = bidB;
-    document.getElementById("calc-ask-q").value = askQ;
-    document.getElementById("calc-ask-b").value = askB;
-    document.getElementById("calc-bid").value = bidB > 0 ? fmtInputRate(bidQ / bidB) : "";
-    document.getElementById("calc-ask").value = askB > 0 ? fmtInputRate(askQ / askB) : "";
-  }
-
-  function syncTwoWayRatioToDecimal() {
-    const bq = parseFloat(document.getElementById("calc-bid-q").value);
-    const bb = parseFloat(document.getElementById("calc-bid-b").value);
-    const aq = parseFloat(document.getElementById("calc-ask-q").value);
-    const ab = parseFloat(document.getElementById("calc-ask-b").value);
-    if (bq > 0 && bb > 0) document.getElementById("calc-bid").value = fmtInputRate(bq / bb);
-    if (aq > 0 && ab > 0) document.getElementById("calc-ask").value = fmtInputRate(aq / ab);
-    recalcLive();
-  }
-
-  function syncTwoWayDecimalToRatio() {
-    const bid = parseFloat(document.getElementById("calc-bid").value);
-    const ask = parseFloat(document.getElementById("calc-ask").value);
-    if (bid > 0) {
-      document.getElementById("calc-bid-q").value = fmtInputRate(bid);
-      document.getElementById("calc-bid-b").value = 1;
+    // Initialize each mode cleanly on first load (or refresh 24h reference without wiping typed values)
+    if (!currenciesById.has(rt.buyId) || !currenciesById.has(rt.sellId)) {
+      rt.buyId = activePair.buyId;
+      rt.sellId = activePair.sellId;
+      suggestRoundTripAmounts();
     }
-    if (ask > 0) {
-      document.getElementById("calc-ask-q").value = fmtInputRate(ask);
-      document.getElementById("calc-ask-b").value = 1;
+    if (!currenciesById.has(ov.buyId) || !currenciesById.has(ov.sellId)) {
+      ov.buyId = activePair.buyId;
+      ov.sellId = activePair.sellId;
+      resetOvernightMarket();
+      suggestOvernightAmounts(false);
+    } else if (!ov.marketManual) {
+      resetOvernightMarket();
     }
-    recalcLive();
-  }
-
-  function syncCalculatorRef(overwriteBidAsk = true) {
-    const baseId = document.getElementById("calc-base").value;
-    const quoteId = document.getElementById("calc-quote").value;
-    const baseC = currenciesById.get(baseId);
-    const quoteC = currenciesById.get(quoteId);
-    if (!baseC || !quoteC) return;
-
-    document.getElementById("lbl-qty-unit").textContent = baseC.short;
-    document.getElementById("lbl-fee-base").textContent = `${baseC.short} Gold / unit`;
-    document.getElementById("lbl-fee-quote").textContent = `${quoteC.short} Gold / unit`;
-    document.getElementById("ru-bid-q").textContent = quoteC.short;
-    document.getElementById("ru-bid-b").textContent = baseC.short;
-    document.getElementById("ru-ask-q").textContent = quoteC.short;
-    document.getElementById("ru-ask-b").textContent = baseC.short;
-    document.getElementById("calc-game-hint").innerHTML =
-      `In game, set <strong>Buying = ${esc(baseC.name)}</strong> and <strong>Selling = ${esc(quoteC.name)}</strong>. Both ratios are then on that one screen.`;
-
-    const bf = getEffectiveFee(baseId);
-    const qf = getEffectiveFee(quoteId);
-    document.getElementById("calc-fee-base").value = bf.fee;
-    document.getElementById("calc-fee-quote").value = qf.fee;
-    document.getElementById("lbl-fee-summary").textContent =
-      `${baseC.short}: ${fmtGold(bf.fee, bf.verified)}, ${quoteC.short}: ${fmtGold(qf.fee, qf.verified)}`;
-
-    const refRate = getRefRate(baseId, quoteId);
-    const refEl = document.getElementById("calc-ref-bar");
-    if (refRate) {
-      refEl.innerHTML = `24h Reference: <strong>1 ${esc(baseC.short)} ≈ ${fmtNum(refRate, 4)} ${esc(quoteC.short)}</strong>`;
-      if (overwriteBidAsk || !document.getElementById("calc-bid").value) {
-        setTwoWayRates(fmtInputRate(refRate * 0.97), 1, fmtInputRate(refRate * 1.03), 1);
-      }
+    if (loopState.ids.some((id) => !currenciesById.has(id)) || new Set(loopState.ids).size !== 3) {
+      const third = pickThirdCurrency(activePair.sellId, activePair.buyId, "Metadata/Items/Currency/CurrencyAddSkillGemSocket5");
+      loopState.ids = [activePair.sellId, activePair.buyId, third];
+      resetLoopFromRef();
     } else {
-      refEl.textContent = "No 24h reference rate — enter the live in-game ratios below.";
+      renderLoopInputs();
     }
-    recalcLive();
-  }
 
-  // Flips the pair but keeps the typed prices: buying one item is selling the other.
-  let roundTripBeforeSwap = null;
-  function swapRoundTrip() {
-    const ids = ["calc-base", "calc-quote", "calc-bid-b", "calc-bid-q", "calc-ask-b", "calc-ask-q", "calc-qty"];
-    const read = () => ids.map((id) => document.getElementById(id).value);
-    const now = read();
-    const [base, quote, bidB, bidQ, askB, askQ, qty] = now;
-    const undo = roundTripBeforeSwap && roundTripBeforeSwap.after.join() === now.join();
-    const conv = (Number(qty) * Number(bidQ)) / Number(bidB);
-    const nextQty = Number.isFinite(conv) && conv > 0 ? Math.max(1, Math.round(conv)) : 1;
-    const next = undo
-      ? roundTripBeforeSwap.before
-      : [quote, base, askQ, askB, bidQ, bidB, nextQty];
-    ids.forEach((id, i) => { document.getElementById(id).value = next[i]; });
-    setTwoWayRates(next[3], next[2], next[5], next[4]);
-    syncCalculatorRef(false);
-    roundTripBeforeSwap = { before: now, after: read() };
+    renderRoundTripInputs();
+    renderOvernightInputs();
   }
 
   function openItemInCalculator(item) {
@@ -859,6 +830,7 @@
         item.legs[1].want_qty,
         item.legs[2].want_qty,
       ];
+      setActivePair(loopState.ids[1], loopState.ids[0]);
       clearMidLoopInputs();
       setLoopExec(settings.loopSimultaneous ? "simultaneous" : "sequential");
       setCalcMode("loop");
@@ -876,26 +848,38 @@
         market: 0,
         marketManual: false,
       };
+      setActivePair(buy.id, sell.id);
       resetOvernightMarket();
       setCalcMode("overnight");
       renderOvernightInputs();
       return;
     }
 
-    document.getElementById("calc-base").value = item.base.id;
-    document.getElementById("calc-quote").value = item.quote.id;
-
+    // Short-Term or Passive -> Round-Trip
+    setActivePair(item.base.id, item.quote.id);
     if (item.mode === "passive") {
-      setCalcMode("roundtrip");
-      document.getElementById("calc-qty").value = item.buy_qty_base;
-      setTwoWayRates(item.buy_qty_quote, item.buy_qty_base, item.sell_qty_quote, item.sell_qty_base);
+      rt = {
+        buyId: item.base.id,
+        sellId: item.quote.id,
+        buyQty: item.buy_qty_base,
+        payQty: item.buy_qty_quote,
+        recvQty: item.sell_qty_quote,
+      };
     } else {
-      setCalcMode("roundtrip");
-      document.getElementById("calc-qty").value = item.suggested_base_qty;
+      const qty = Math.max(1, item.suggested_base_qty || 1);
       const half = Math.max(0.015, (item.typical_range_pct || 4) / 200);
-      setTwoWayRates(fmtInputRate(item.latest_vwap * (1 - half)), 1, fmtInputRate(item.latest_vwap * (1 + half)), 1);
+      const pay = Math.max(1, Math.floor(qty * item.latest_vwap * (1 - half)));
+      const recv = Math.max(pay + 1, Math.ceil(qty * item.latest_vwap * (1 + half)));
+      rt = {
+        buyId: item.base.id,
+        sellId: item.quote.id,
+        buyQty: qty,
+        payQty: pay,
+        recvQty: recv,
+      };
     }
-    syncCalculatorRef(false);
+    setCalcMode("roundtrip");
+    renderRoundTripInputs();
   }
 
   function setCalcMode(mode) {
@@ -905,18 +889,13 @@
     });
     const isLoop = mode === "loop";
     const isOv = mode === "overnight";
-    document.getElementById("calc-two-way").classList.toggle("hidden", isLoop || isOv);
+    const isRt = mode === "roundtrip";
+    document.getElementById("calc-roundtrip").classList.toggle("hidden", !isRt);
     document.getElementById("calc-overnight").classList.toggle("hidden", !isOv);
     document.getElementById("calc-loop").classList.toggle("hidden", !isLoop);
-    document.getElementById("wrap-rate-style").classList.toggle("hidden", isOv || isLoop);
 
-    if (isOv) {
-      loadPriceHistory();
-      recalcOvernight();
-    } else if (isLoop) {
-      loadPriceHistory();
-      recalcLoop();
-    } else recalcLive();
+    loadPriceHistory();
+    syncModeToActivePair(mode);
   }
 
   async function loadPriceHistory() {
@@ -932,8 +911,341 @@
     } catch {
       historyStatus = priceHistory ? "ready" : "error";
     }
+    recalcRoundTrip();
     recalcOvernight();
     recalcLoop();
+  }
+
+  function refreshAllFeeInputs() {
+    renderRoundTripFeeInputs();
+    renderOvernightFeeInputs();
+    renderLoopFeeInputs();
+  }
+
+  // ---------- Round-Trip calculator (2 chained Buying / Selling cards) ----------
+  function suggestRoundTripAmounts() {
+    const buyC = currenciesById.get(rt.buyId);
+    const sellC = currenciesById.get(rt.sellId);
+    if (!buyC || !sellC) return;
+    const rate = getRefRate(rt.buyId, rt.sellId) || 1;
+    const buyQty = Math.max(1, Math.round(1 / (buyC.div_value || 1)));
+    const mid = buyQty * rate;
+    const payQty = Math.max(1, Math.floor(mid * 0.97));
+    const recvQty = Math.max(payQty + 1, Math.ceil(mid * 1.03));
+    rt.buyQty = buyQty;
+    rt.payQty = payQty;
+    rt.recvQty = recvQty;
+  }
+
+  function renderRoundTripFeeInputs() {
+    const buyC = currenciesById.get(rt.buyId);
+    const sellC = currenciesById.get(rt.sellId);
+    if (!buyC || !sellC) return;
+    const bf = getEffectiveFee(buyC.id);
+    const sf = getEffectiveFee(sellC.id);
+    document.getElementById("lbl-rt-fee-buy").textContent = `${buyC.short} Gold / unit`;
+    document.getElementById("lbl-rt-fee-sell").textContent = `${sellC.short} Gold / unit`;
+    document.getElementById("rt-fee-buy").value = bf.fee;
+    document.getElementById("rt-fee-sell").value = sf.fee;
+    document.getElementById("rt-fee-summary").textContent =
+      `${buyC.short}: ${fmtGold(bf.fee, bf.verified)}, ${sellC.short}: ${fmtGold(sf.fee, sf.verified)}`;
+  }
+
+  function renderRoundTripInputs() {
+    const buyC = currenciesById.get(rt.buyId);
+    const sellC = currenciesById.get(rt.sellId);
+    if (!buyC || !sellC) return;
+    document.getElementById("rt-buy-id").value = rt.buyId;
+    document.getElementById("rt-sell-id").value = rt.sellId;
+    document.getElementById("rt-buy-qty").value = rt.buyQty >= 1 ? rt.buyQty : "";
+    document.getElementById("rt-pay-qty").value = rt.payQty >= 1 ? rt.payQty : "";
+    document.getElementById("rt-recv-qty").value = rt.recvQty >= 1 ? rt.recvQty : "";
+    document.getElementById("rt-b2-name").textContent = sellC.name;
+    document.getElementById("rt-s2-name").textContent = buyC.name;
+    renderRoundTripFeeInputs();
+    recalcRoundTrip();
+  }
+
+  let rtSwapSnap = null;
+  let rtScaleAnchor = null;
+
+  function swapRoundTrip(updateShared = true) {
+    rtScaleAnchor = null;
+    const keyNow = `${rt.buyId}|${rt.sellId}|${rt.buyQty}|${rt.payQty}|${rt.recvQty}`;
+    if (rtSwapSnap && rtSwapSnap.afterKey === keyNow) {
+      rt = { ...rtSwapSnap.before };
+      rtSwapSnap = null;
+    } else {
+      const before = { ...rt };
+      const oldBuy = rt.buyQty;
+      const oldPay = rt.payQty;
+      const oldRecv = rt.recvQty;
+      [rt.buyId, rt.sellId] = [rt.sellId, rt.buyId];
+      rt.buyQty = Math.max(1, oldPay || 1);
+      rt.payQty = Math.max(1, oldBuy || 1);
+      const spreadRatio = oldPay > 0 && oldRecv > 0 ? oldRecv / oldPay : 1.04;
+      rt.recvQty = Math.max(1, Math.round(rt.payQty * spreadRatio));
+      rtSwapSnap = {
+        before,
+        afterKey: `${rt.buyId}|${rt.sellId}|${rt.buyQty}|${rt.payQty}|${rt.recvQty}`,
+      };
+    }
+    if (updateShared) setActivePair(rt.buyId, rt.sellId);
+    renderRoundTripInputs();
+  }
+
+  function renderRoundTripProbBox(rtCheck, buyC, sellC) {
+    if (!rtCheck) {
+      const msg =
+        historyStatus === "loading" || historyStatus === "idle"
+          ? "Loading 7 days of price history…"
+          : historyStatus === "error"
+          ? "Couldn't load price history, so there's no fill estimate."
+          : "Not enough 7-day price history for this pair.";
+      return `<div class="hit-box"><div class="hit-note">${msg}</div></div>`;
+    }
+    const b = rtCheck.both;
+    const bCls = probClass(b);
+    let verdict;
+    if (b.touched === 0) {
+      verdict = "Both prices never lined up in the same 8h block this week. Spread may be too wide.";
+    } else if (b.avgReached === 0) {
+      verdict = "Only filled when spikes reached both sides; hourly averages never did. Expect patience.";
+    } else if (b.avgPct < 25) {
+      verdict = "Both sides reached average prices a few times this week. Realistic with passive waiting.";
+    } else {
+      verdict = "Both sides reached average prices regularly across 8-hour blocks this week.";
+    }
+    const countsStr =
+      b.avgReached === b.touched
+        ? `${b.avgReached} / ${b.total} blocks`
+        : `${b.avgReached} avg · ${b.touched} spike / ${b.total} blocks`;
+    const sampleNote = rtCheck.lowSample ? ` · Low sample (${b.total} blocks)` : "";
+    return `
+      <div class="hit-box">
+        <div class="hit-row">
+          <span>Both orders fill (8h block)</span>
+          <strong class="${bCls}">${fmtProbRange(b)}</strong>
+        </div>
+        <div class="hit-note">${countsStr}${sampleNote} (7 days · avg–spike range)</div>
+        <div class="rt-prob-legs">
+          <div class="loop-prob-leg">
+            <span>Step 1 (Buy ${esc(buyC.short)})</span>
+            <strong class="${probClass(rtCheck.buy)}">${fmtProbRange(rtCheck.buy)}</strong>
+            <span>${rtCheck.buy.avgReached}/${rtCheck.buy.touched} of ${rtCheck.buy.total}</span>
+          </div>
+          <div class="loop-prob-leg">
+            <span>Step 2 (Sell ${esc(buyC.short)})</span>
+            <strong class="${probClass(rtCheck.sell)}">${fmtProbRange(rtCheck.sell)}</strong>
+            <span>${rtCheck.sell.avgReached}/${rtCheck.sell.touched} of ${rtCheck.sell.total}</span>
+          </div>
+        </div>
+        <div class="hit-verdict">${verdict}</div>
+      </div>`;
+  }
+
+  function recalcRoundTrip() {
+    if (calcMode !== "roundtrip" || !marketData) return;
+    const resEl = document.getElementById("rt-results");
+    const buyC = currenciesById.get(rt.buyId);
+    const sellC = currenciesById.get(rt.sellId);
+    document.getElementById("rt-s2-qty").textContent = rt.buyQty >= 1 ? fmtNum(rt.buyQty, 0) : "—";
+    document.getElementById("rt-half").disabled = rt.buyQty < 2 || rt.payQty < 2 || rt.recvQty < 2;
+
+    if (!buyC || !sellC || rt.buyId === rt.sellId) {
+      resEl.innerHTML = `<div class="empty-state">Pick two different currencies.</div>`;
+      return;
+    }
+
+    const effBuy = getEffectiveFee(buyC.id);
+    const effSell = getEffectiveFee(sellC.id);
+    const feeBuyInp = parseInt(document.getElementById("rt-fee-buy").value, 10);
+    const feeSellInp = parseInt(document.getElementById("rt-fee-sell").value, 10);
+    const feeBuy = Number.isFinite(feeBuyInp) && feeBuyInp >= 0 ? feeBuyInp : effBuy.fee;
+    const feeSell = Number.isFinite(feeSellInp) && feeSellInp >= 0 ? feeSellInp : effSell.fee;
+    const buyVer = feeBuy === effBuy.fee ? effBuy.verified : true;
+    const sellVer = feeSell === effSell.fee ? effSell.verified : true;
+
+    const gold1 = Math.max(0, rt.buyQty) * feeBuy;
+    const gold2 = Math.max(0, rt.recvQty) * feeSell;
+    const refRate = getRefRate(rt.buyId, rt.sellId);
+
+    const setMeta = (idx, qSellSide, gold, ver) => {
+      const el = document.getElementById(`rt-meta-${idx}`);
+      if (!el) return;
+      const parts = [];
+      if (rt.buyQty >= 1 && qSellSide >= 1) {
+        parts.push(`1 ${buyC.short} = ${fmtNum(qSellSide / rt.buyQty, 2)} ${sellC.short}`);
+      }
+      if (refRate) parts.push(`24h ≈ ${fmtNum(refRate, 2)}`);
+      parts.push(fmtGold(gold, ver));
+      el.textContent = parts.join(" · ");
+    };
+    setMeta(0, rt.payQty, gold1, buyVer);
+    setMeta(1, rt.recvQty, gold2, sellVer);
+
+    if (!(rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1)) {
+      [0, 1].forEach((i) => document.getElementById(`rt-prob-${i}`)?.classList.add("hidden"));
+      resEl.innerHTML = `<div class="empty-state">Enter whole amounts for both steps.</div>`;
+      return;
+    }
+
+    const rtCheck =
+      priceHistory &&
+      Poe2History.checkRoundTrip(priceHistory, {
+        buyId: rt.buyId,
+        sellId: rt.sellId,
+        buyQty: rt.buyQty,
+        payQty: rt.payQty,
+        receiveQty: rt.recvQty,
+      });
+
+    [rtCheck?.buy, rtCheck?.sell].forEach((stat, i) => {
+      const pill = document.getElementById(`rt-prob-${i}`);
+      if (!pill) return;
+      if (stat) {
+        pill.textContent = fmtProbRange(stat);
+        pill.className = `loop-prob-pill ${probClass(stat)}`;
+      } else {
+        pill.className = "loop-prob-pill hidden";
+      }
+    });
+
+    const profitSellUnit = rt.recvQty - rt.payQty;
+    const pct = (profitSellUnit / rt.payQty) * 100;
+    const profitDiv = profitSellUnit * (sellC.div_value || 0);
+    const chaosPerDiv = marketData.rates.chaos_per_div || 20;
+    const profitChaos = profitDiv * chaosPerDiv;
+    const goldTotal = gold1 + gold2;
+    const chaosPer1k = goldTotal > 0 ? (profitChaos / goldTotal) * 1000 : 0;
+    const good = profitSellUnit > 0;
+
+    const warns = [];
+    if (profitSellUnit <= 0) {
+      warns.push(
+        `<div class="warn-box">⚠ Buying back ${fmtNum(rt.recvQty, 0)} ${esc(sellC.short)} doesn't beat the ${fmtNum(rt.payQty, 0)} you spent. Step 2 needs at least <strong>${fmtNum(rt.payQty + 1, 0)} ${esc(sellC.short)}</strong> to profit.</div>`
+      );
+    }
+    if (gold2 > gold1 * 5) {
+      warns.push(
+        `<div class="warn-box">⚠ Step 2 costs <strong>${fmtNum(gold2 / Math.max(gold1, 1), 0)}× more Gold</strong> than Step 1 (${fmtGold(gold2, sellVer)} vs ${fmtGold(gold1, buyVer)}).</div>`
+      );
+    }
+    if (goldTotal > settings.goldBudget) {
+      warns.push(
+        `<div class="warn-box">⚠ Total Gold (${fmtGold(goldTotal, buyVer && sellVer)}) exceeds your ${fmtGold(settings.goldBudget)} budget.</div>`
+      );
+    }
+
+    const profitSign = profitSellUnit > 0 ? "+" : profitSellUnit < 0 ? "-" : "";
+    const pctSign = profitSellUnit > 0 ? "+" : "";
+    resEl.innerHTML = `
+      <div class="metrics">
+        <div class="metric">
+          <span class="metric-lbl">Profit (${fmtNum(rt.payQty, 0)} → ${fmtNum(rt.recvQty, 0)} ${esc(sellC.short)})</span>
+          <span class="metric-val ${good ? "pos" : "warn"}">${profitSign}${fmtProfitInDisplayUnit(Math.abs(profitDiv))} (${pctSign}${fmtNum(pct, 1)}%)</span>
+        </div>
+        <div class="metric">
+          <span class="metric-lbl">Gold (2 orders)</span>
+          <span class="metric-val gold">${fmtGold(goldTotal, buyVer && sellVer)} (${fmtNum(chaosPer1k, 2)}c/1k)</span>
+        </div>
+      </div>
+      ${renderRoundTripProbBox(rtCheck, buyC, sellC)}
+      ${warns.join("")}`;
+  }
+
+  function wireRoundTrip() {
+    const $ = (id) => document.getElementById(id);
+    const changePair = (side, id) => {
+      const other = side === "buyId" ? "sellId" : "buyId";
+      if (id === rt[other]) return swapRoundTrip(true);
+      rt[side] = id;
+      setActivePair(rt.buyId, rt.sellId);
+      suggestRoundTripAmounts();
+      renderRoundTripInputs();
+    };
+    $("rt-buy-id").addEventListener("change", (e) => changePair("buyId", e.target.value));
+    $("rt-sell-id").addEventListener("change", (e) => changePair("sellId", e.target.value));
+    $("rt-swap").addEventListener("click", () => swapRoundTrip(true));
+
+    // Anchor the starting ratio on focus so multi-digit edits (e.g. 10 -> 1 -> 15) never accumulate rounding drift
+    $("rt-buy-qty").addEventListener("focus", () => {
+      if (rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1) {
+        rtScaleAnchor = { buyQty: rt.buyQty, payQty: rt.payQty, recvQty: rt.recvQty };
+      }
+    });
+    $("rt-buy-qty").addEventListener("input", (e) => {
+      const newBuy = Math.floor(parseFloat(e.target.value) || 0);
+      const anchor =
+        rtScaleAnchor ||
+        (rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1
+          ? { buyQty: rt.buyQty, payQty: rt.payQty, recvQty: rt.recvQty }
+          : null);
+      if (anchor && newBuy >= 1) {
+        rt.payQty = Math.max(1, Math.ceil((newBuy * anchor.payQty - 1e-9) / anchor.buyQty));
+        rt.recvQty = Math.max(1, Math.floor((newBuy * anchor.recvQty + 1e-9) / anchor.buyQty));
+        $("rt-pay-qty").value = rt.payQty;
+        $("rt-recv-qty").value = rt.recvQty;
+      }
+      rt.buyQty = newBuy;
+      recalcRoundTrip();
+    });
+    $("rt-buy-qty").addEventListener("blur", (e) => {
+      rtScaleAnchor = null;
+      e.target.value = rt.buyQty >= 1 ? String(rt.buyQty) : "";
+    });
+
+    $("rt-pay-qty").addEventListener("input", (e) => {
+      rtScaleAnchor = null;
+      rt.payQty = Math.floor(parseFloat(e.target.value) || 0);
+      recalcRoundTrip();
+    });
+    $("rt-pay-qty").addEventListener("blur", (e) => {
+      e.target.value = rt.payQty >= 1 ? String(rt.payQty) : "";
+    });
+
+    $("rt-recv-qty").addEventListener("input", (e) => {
+      rtScaleAnchor = null;
+      rt.recvQty = Math.floor(parseFloat(e.target.value) || 0);
+      recalcRoundTrip();
+    });
+    $("rt-recv-qty").addEventListener("blur", (e) => {
+      e.target.value = rt.recvQty >= 1 ? String(rt.recvQty) : "";
+    });
+
+    const scaleRt = (factor) => {
+      rt.buyQty = Math.max(1, Math.round((rt.buyQty || 1) * factor));
+      rt.payQty = Math.max(1, Math.ceil((rt.payQty || 1) * factor - 1e-9));
+      rt.recvQty = Math.max(1, Math.floor((rt.recvQty || 1) * factor + 1e-9));
+      renderRoundTripInputs();
+    };
+    $("rt-half").addEventListener("click", () => scaleRt(0.5));
+    $("rt-double").addEventListener("click", () => scaleRt(2));
+    $("rt-max").addEventListener("click", () => {
+      const buyC = currenciesById.get(rt.buyId);
+      if (buyC && buyC.div_value > 0 && rt.buyQty >= 1) {
+        const targetBuy = Math.max(1, Math.floor(settings.divBudget / buyC.div_value));
+        scaleRt(targetBuy / rt.buyQty);
+      }
+    });
+    $("rt-reset").addEventListener("click", () => {
+      suggestRoundTripAmounts();
+      renderRoundTripInputs();
+    });
+
+    ["rt-fee-buy", "rt-fee-sell"].forEach((id) => $(id).addEventListener("input", recalcRoundTrip));
+    $("btn-save-rt-fees").addEventListener("click", () => {
+      const fb = parseInt($("rt-fee-buy").value, 10);
+      const fs = parseInt($("rt-fee-sell").value, 10);
+      if (rt.buyId && fb > 0) customFees[rt.buyId] = fb;
+      if (rt.sellId && fs > 0) customFees[rt.sellId] = fs;
+      saveJson(STORAGE_FEES, customFees);
+      refreshAllFeeInputs();
+      renderOpportunities();
+      recalcRoundTrip();
+      recalcOvernight();
+      recalcLoop();
+    });
   }
 
   // ---------- Overnight calculator ----------
@@ -974,27 +1286,17 @@
     ov.buyQty = Math.max(1, ov.buyQty);
   }
 
-  function initOvernight() {
-    const ids = [...currenciesById.keys()];
-    const opts = marketData.currencies
-      .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
-      .join("");
-    document.getElementById("ov-buy-id").innerHTML = opts;
-    document.getElementById("ov-sell-id").innerHTML = opts;
-    if (!currenciesById.has(ov.buyId) || !currenciesById.has(ov.sellId)) {
-      ov.buyId = ids[0];
-      ov.sellId = ids[1];
-      resetOvernightMarket();
-      suggestOvernightAmounts(false);
-    } else if (!ov.marketManual) {
-      resetOvernightMarket(); // new hour of data; amounts stay as typed
-    }
-    renderOvernightInputs();
+  function renderOvernightFeeInputs() {
+    const buy = currenciesById.get(ov.buyId);
+    if (!buy) return;
+    const bf = getEffectiveFee(buy.id);
+    document.getElementById("lbl-ov-fee-buy").textContent = `${buy.short} Gold / unit`;
+    document.getElementById("ov-fee-buy").value = bf.fee;
+    document.getElementById("ov-fee-summary").textContent = `${buy.short}: ${fmtGold(bf.fee, bf.verified)}`;
   }
 
   function renderOvernightInputs() {
     const [pricier, cheaper] = ovByValue();
-    const buy = currenciesById.get(ov.buyId);
     document.getElementById("ov-buy-id").value = ov.buyId;
     document.getElementById("ov-sell-id").value = ov.sellId;
     document.getElementById("ov-buy-qty").value = ov.buyQty || "";
@@ -1002,12 +1304,7 @@
     document.getElementById("ov-market").value = ov.marketManual ? ov.market : fmtInputRate(ov.market);
     document.getElementById("ov-market-one").textContent = pricier ? pricier.short : "—";
     document.getElementById("ov-market-unit").textContent = cheaper ? cheaper.short : "—";
-    if (buy) {
-      const bf = getEffectiveFee(buy.id);
-      document.getElementById("lbl-ov-fee-buy").textContent = `${buy.short} Gold / unit`;
-      document.getElementById("ov-fee-buy").value = bf.fee;
-      document.getElementById("ov-fee-summary").textContent = `${buy.short}: ${fmtGold(bf.fee, bf.verified)}`;
-    }
+    renderOvernightFeeInputs();
     recalcOvernight();
   }
 
@@ -1094,6 +1391,7 @@
       ? "Your own number."
       : "The 24h price. Type the game's Market Ratio here for a more exact profit.";
     const resEl = document.getElementById("ov-results");
+    document.getElementById("ov-half").disabled = ov.buyQty < 2 || ov.sellQty < 2;
     const st = computeOvernight();
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Enter whole amounts for both items, and a normal price.</div>`;
@@ -1101,17 +1399,19 @@
     }
     const { buy, sell, normal, gain, gainPct, gainDiv, gold, goldVerified, check } = st;
     const good = gain > 0;
+    const gainSign = gain > 0 ? "+" : gain < 0 ? "-" : "";
+    const pctSign = gain > 0 ? "+" : "";
     const worse = !good
       ? `<div class="warn-box">⚠ That's worse than the normal price: ${fmtNum(ov.sellQty, 0)} ${esc(sell.short)} should get you about ${fmtNum(normal, 2)} ${esc(buy.short)}. Check that both amounts are right.</div>`
       : "";
     resEl.innerHTML = `
       <div class="metrics">
         <div class="metric">
-          <span class="metric-lbl">Profit if it fills</span>
-          <span class="metric-val ${good ? "pos" : "warn"}">${good ? "+" : "-"}${fmtProfitInDisplayUnit(Math.abs(gainDiv))} (${good ? "+" : ""}${fmtNum(gainPct, 1)}%)</span>
+          <span class="metric-lbl">Profit (if it fills)</span>
+          <span class="metric-val ${good ? "pos" : "warn"}">${gainSign}${fmtProfitInDisplayUnit(Math.abs(gainDiv))} (${pctSign}${fmtNum(gainPct, 1)}%)</span>
         </div>
         <div class="metric">
-          <span class="metric-lbl">Gold to place it</span>
+          <span class="metric-lbl">Gold (1 order)</span>
           <span class="metric-val gold">${fmtGold(gold, goldVerified)}</span>
         </div>
       </div>
@@ -1123,15 +1423,16 @@
     const $ = (id) => document.getElementById(id);
     const changePair = (side, id) => {
       const other = side === "buyId" ? "sellId" : "buyId";
-      if (id === ov[other]) return swapOvernight();
+      if (id === ov[other]) return swapOvernight(true);
       ov[side] = id;
+      setActivePair(ov.buyId, ov.sellId);
       resetOvernightMarket();
       suggestOvernightAmounts(side === "buyId");
       renderOvernightInputs();
     };
     $("ov-buy-id").addEventListener("change", (e) => changePair("buyId", e.target.value));
     $("ov-sell-id").addEventListener("change", (e) => changePair("sellId", e.target.value));
-    $("ov-swap").addEventListener("click", swapOvernight);
+    $("ov-swap").addEventListener("click", () => swapOvernight(true));
     $("ov-buy-qty").addEventListener("input", (e) => {
       ov.buyQty = Math.floor(parseFloat(e.target.value) || 0);
       recalcOvernight();
@@ -1146,15 +1447,28 @@
     $("ov-sell-qty").addEventListener("blur", (e) => {
       e.target.value = ov.sellQty >= 1 ? String(ov.sellQty) : "";
     });
+    const scaleOv = (factor) => {
+      ov.buyQty = Math.max(1, Math.floor((ov.buyQty || 1) * factor + 1e-9));
+      ov.sellQty = Math.max(1, Math.ceil((ov.sellQty || 1) * factor - 1e-9));
+      renderOvernightInputs();
+    };
+    $("ov-half").addEventListener("click", () => scaleOv(0.5));
+    $("ov-double").addEventListener("click", () => scaleOv(2));
+    $("ov-reset-all").addEventListener("click", () => {
+      resetOvernightMarket();
+      suggestOvernightAmounts(false);
+      renderOvernightInputs();
+    });
     $("ov-fee-buy").addEventListener("input", recalcOvernight);
     $("btn-save-ov-fee").addEventListener("click", () => {
       const fb = parseInt($("ov-fee-buy").value, 10);
       if (ov.buyId && fb > 0) {
         customFees[ov.buyId] = fb;
         saveJson(STORAGE_FEES, customFees);
-        renderOvernightInputs();
-        syncCalculatorRef(false);
+        refreshAllFeeInputs();
         renderOpportunities();
+        recalcRoundTrip();
+        recalcOvernight();
         recalcLoop();
       }
     });
@@ -1170,118 +1484,11 @@
   }
 
   // Only trades places: swapping twice always gives back exactly what you had.
-  function swapOvernight() {
+  function swapOvernight(updateShared = true) {
     [ov.buyId, ov.sellId] = [ov.sellId, ov.buyId];
     [ov.buyQty, ov.sellQty] = [ov.sellQty, ov.buyQty];
+    if (updateShared) setActivePair(ov.buyId, ov.sellId);
     renderOvernightInputs();
-  }
-
-  function computeCalcState() {
-    const baseId = document.getElementById("calc-base").value;
-    const quoteId = document.getElementById("calc-quote").value;
-    const baseC = currenciesById.get(baseId);
-    const quoteC = currenciesById.get(quoteId);
-    if (!baseC || !quoteC || baseId === quoteId) return null;
-
-    let bidQ = 0, bidB = 1, askQ = 0, askB = 1;
-    let bid, ask;
-    if (settings.rateStyle === "ratio") {
-      bidQ = parseFloat(document.getElementById("calc-bid-q").value);
-      bidB = parseFloat(document.getElementById("calc-bid-b").value);
-      askQ = parseFloat(document.getElementById("calc-ask-q").value);
-      askB = parseFloat(document.getElementById("calc-ask-b").value);
-      bid = bidQ > 0 && bidB > 0 ? bidQ / bidB : 0;
-      ask = askQ > 0 && askB > 0 ? askQ / askB : 0;
-      document.getElementById("sub-ratio-bid").textContent = bid > 0 ? `= ${fmtNum(bid, 3)} ${quoteC.short} / ${baseC.short}` : "—";
-      document.getElementById("sub-ratio-ask").textContent = ask > 0 ? `= ${fmtNum(ask, 3)} ${quoteC.short} / ${baseC.short}` : "—";
-    } else {
-      bid = parseFloat(document.getElementById("calc-bid").value);
-      ask = parseFloat(document.getElementById("calc-ask").value);
-      bidQ = bid;
-      bidB = 1;
-      askQ = ask;
-      askB = 1;
-    }
-
-    const qtyBase = Math.max(1, Math.floor(parseFloat(document.getElementById("calc-qty").value) || 1));
-    const feeBase = Math.max(0, parseInt(document.getElementById("calc-fee-base").value, 10) || 0);
-    const feeQuote = Math.max(0, parseInt(document.getElementById("calc-fee-quote").value, 10) || 0);
-    if (!bid || bid <= 0 || !ask || ask <= 0) return null;
-
-    // Conservative integer rounding (exact integer multiples stay exact via 1e-9 epsilon):
-    // Round-trip: pay ceil on buy leg, receive floor on sell leg so profit is never overstated.
-    const qBuy = Math.max(1, Math.ceil((qtyBase * bidQ - 1e-9) / bidB));
-    const qSell = Math.max(1, Math.floor((qtyBase * askQ + 1e-9) / askB));
-    const qDivVal = quoteC.div_value || 0;
-    const chaosPerDiv = marketData?.rates?.chaos_per_div || 20;
-    return { baseC, quoteC, bid, ask, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv };
-  }
-
-  function recalcLive() {
-    if (calcMode !== "roundtrip") return;
-    const resEl = document.getElementById("calc-results");
-    const st = computeCalcState();
-    if (!st) {
-      resEl.innerHTML = `<div class="empty-state">Pick two different currencies and enter both in-game ratios.</div>`;
-      return;
-    }
-
-    const { baseC, quoteC, bid, ask, qtyBase, feeBase, feeQuote, qBuy, qSell, qDivVal, chaosPerDiv } = st;
-
-    const profitQuote = qSell - qBuy;
-    const pct = (profitQuote / qBuy) * 100;
-    const profitDiv = profitQuote * qDivVal;
-    const profitChaos = profitDiv * chaosPerDiv;
-
-    const goldBuy = qtyBase * feeBase;
-    const goldSell = qSell * feeQuote;
-    const goldTotal = goldBuy + goldSell;
-    const chaosPer1k = goldTotal > 0 ? (profitChaos / goldTotal) * 1000 : 0;
-    const pctGoldBudget = (goldTotal / Math.max(1, settings.goldBudget)) * 100;
-    const breakevenAsk = (qBuy + 1) / qtyBase;
-
-    const asymWarn =
-      goldSell > goldBuy * 5
-        ? `<div class="warn-box">⚠ Breaking down into ${esc(quoteC.short)} costs <strong>${fmtNum(goldSell / Math.max(goldBuy, 1), 0)}× more Gold</strong> than trading up (${fmtGold(goldSell)} vs ${fmtGold(goldBuy)}). Consider pairing with Chaos or Divine instead.</div>`
-        : "";
-    // Competing is always below Available when Buying = base, so the reverse means a mix-up.
-    const lossWarn =
-      bid > ask
-        ? `<div class="warn-box">⚠ These look swapped: Competing should be lower than Available. Check that Buying is set to ${esc(baseC.name)} in game.</div>`
-        : profitQuote <= 0
-        ? `<div class="warn-box">⚠ At integer quantities (${qBuy} buy vs ${qSell} sell), this spread does not beat rounding. Minimum sell ratio to profit: <strong>1 : ${fmtNum(breakevenAsk, 3)}</strong> (or increase Order Size).</div>`
-        : "";
-
-    resEl.innerHTML = `
-      <div class="order-box">
-        <div class="order-line">
-          <span><strong>Leg 1 (Buy):</strong> I Want <strong>${qtyBase} ${esc(baseC.short)}</strong> · I Have <strong>${qBuy} ${esc(quoteC.short)}</strong></span>
-          <span class="order-gold">${fmtGold(goldBuy)}</span>
-        </div>
-        <div class="order-line">
-          <span><strong>Leg 2 (Sell):</strong> I Want <strong>${qSell} ${esc(quoteC.short)}</strong> · I Have <strong>${qtyBase} ${esc(baseC.short)}</strong></span>
-          <span class="order-gold">${fmtGold(goldSell)}</span>
-        </div>
-      </div>
-      <div class="metrics">
-        <div class="metric">
-          <span class="metric-lbl">Net Profit</span>
-          <span class="metric-val ${profitQuote > 0 ? "pos" : "warn"}">${profitQuote >= 0 ? "+" : ""}${fmtNum(profitQuote, 0)} ${esc(quoteC.short)} (${fmtNum(pct, 2)}%)</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">Profit (${esc(settings.displayUnit)})</span>
-          <span class="metric-val ${profitQuote > 0 ? "pos" : "warn"}">${profitDiv >= 0 ? "+" : ""}${fmtProfitInDisplayUnit(profitDiv)}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">Total Round-Trip Gold</span>
-          <span class="metric-val gold">${fmtGold(goldTotal)} (${fmtNum(pctGoldBudget, 1)}% budget)</span>
-        </div>
-        <div class="metric">
-          <span class="metric-lbl">Chaos per 1,000 Gold</span>
-          <span class="metric-val ${chaosPer1k > 0 ? "pos" : "warn"}">${fmtNum(chaosPer1k, 2)} c / 1k g</span>
-        </div>
-      </div>
-      ${lossWarn}${asymWarn}`;
   }
 
   // =========================================================================
@@ -1320,6 +1527,18 @@
     renderLoopInputs();
   }
 
+  function renderLoopFeeInputs() {
+    const cs = loopState.ids.map((id) => currenciesById.get(id));
+    if (cs.some((c) => !c)) return;
+    const parts = cs.map((c, i) => {
+      const f = getEffectiveFee(c.id);
+      document.getElementById(`lbl-loop-fee-${i}`).textContent = `${c.short} Gold`;
+      document.getElementById(`loop-fee-${i}`).value = f.fee;
+      return `${c.short}: ${fmtGold(f.fee, f.verified)}`;
+    });
+    document.getElementById("loop-fee-summary").textContent = parts.join(", ");
+  }
+
   function renderLoopInputs() {
     const cs = loopState.ids.map((id) => currenciesById.get(id));
     if (cs.some((c) => !c)) return;
@@ -1337,8 +1556,33 @@
     document.getElementById("lbl-mid-b").textContent = c1.short;
     document.getElementById("lbl-mid-b2").textContent = c1.short;
     document.getElementById("lbl-mid-a").textContent = c0.short;
-
+    renderLoopFeeInputs();
     recalcLoop();
+  }
+
+  let loopSwapSnap = null;
+
+  function swapLoopStep1(updateShared = true) {
+    clearMidLoopInputs();
+    const keyNow = `${loopState.ids.join("|")}:${loopState.q.join(",")}`;
+    if (loopSwapSnap && loopSwapSnap.afterKey === keyNow) {
+      loopState = { ids: [...loopSwapSnap.before.ids], q: [...loopSwapSnap.before.q] };
+      loopSwapSnap = null;
+    } else {
+      const before = { ids: [...loopState.ids], q: [...loopState.q] };
+      [loopState.ids[0], loopState.ids[1]] = [loopState.ids[1], loopState.ids[0]];
+      [loopState.q[0], loopState.q[1]] = [loopState.q[1], loopState.q[0]];
+      const r1 = getRefRate(loopState.ids[1], loopState.ids[2]) || 1;
+      loopState.q[2] = Math.max(1, Math.round((loopState.q[1] || 1) * r1));
+      const r2 = getRefRate(loopState.ids[2], loopState.ids[0]) || 1;
+      loopState.q[3] = Math.max(1, Math.round(loopState.q[2] * r2));
+      loopSwapSnap = {
+        before,
+        afterKey: `${loopState.ids.join("|")}:${loopState.q.join(",")}`,
+      };
+    }
+    if (updateShared) setActivePair(loopState.ids[1], loopState.ids[0]);
+    renderLoopInputs();
   }
 
   function computeLoopState() {
@@ -1365,7 +1609,12 @@
     document.getElementById("loop-s2-qty").textContent = q2 >= 1 ? fmtNum(q2, 0) : "—";
     document.getElementById("btn-loop-half").disabled = loopState.q.some((v) => v < 2);
 
-    const fees = ids.map((id) => getEffectiveFee(id));
+    const fees = ids.map((id, i) => {
+      const eff = getEffectiveFee(id);
+      const inp = parseInt(document.getElementById(`loop-fee-${i}`)?.value, 10);
+      const fee = Number.isFinite(inp) && inp >= 0 ? inp : eff.fee;
+      return { fee, verified: fee === eff.fee ? eff.verified : true };
+    });
     const pairs = [
       [0, 1, q0, q1],
       [1, 2, q1, q2],
@@ -1585,41 +1834,52 @@
     });
     const allVer = fees.every((f) => f.verified);
     const fitsGold = goldTotal <= settings.goldBudget;
-    const isGo = profitA > 0 && profitChaos >= settings.minLoopProfitChaos && fitsGold;
-
-    const goBanner = isGo
-      ? `<div class="go-banner go"><span>✓ GO — Clears ${settings.minLoopProfitChaos}c floor</span><span>+${fmtProfitInDisplayUnit(profitDiv)}</span></div>`
-      : `<div class="go-banner nogo"><span>✕ ${
-          !fitsGold
-            ? "Exceeds Gold budget"
-            : profitA <= 0
-            ? "No profit at these amounts"
-            : `Below ${settings.minLoopProfitChaos}c floor (${fmtNum(profitChaos, 1)}c)`
-        }</span><span>${profitA >= 0 ? "+" : ""}${fmtNum(profitA, 0)} ${esc(c0.short)}</span></div>`;
+    const good = profitA > 0;
+    const clearsFloor = good && profitChaos >= settings.minLoopProfitChaos && fitsGold;
+    const floorPill = clearsFloor
+      ? `<span class="floor-pill pos">✓ ≥${settings.minLoopProfitChaos}c</span>`
+      : `<span class="floor-pill bad">${!fitsGold ? "Over Gold" : !good ? "Loss" : `< ${settings.minLoopProfitChaos}c`}</span>`;
 
     const simNote =
       loopExec === "simultaneous"
         ? `<div class="hit-note"><strong>Stash needed (all 3 at once):</strong> ${fmtNum(q0, 0)} ${esc(c0.short)} + ${fmtNum(q1, 0)} ${esc(c1.short)} + ${fmtNum(q2, 0)} ${esc(c2.short)} (~${fmtNum(simCostDiv, 1)} Div)</div>`
         : "";
 
-    const staleBox = staleLegs.length
-      ? `<div class="warn-box">⚠ ${esc(staleLegs.join(" · "))}. Double-check Ange's live book.</div>`
-      : "";
+    const warns = [];
+    if (!good) {
+      warns.push(
+        `<div class="warn-box">⚠ Step 3 needs at least <strong>${fmtNum(breakEvenA, 0)} ${esc(c0.short)}</strong> to profit (${fmtNum(floorTargetA, 0)} to clear +${settings.minLoopProfitChaos}c).</div>`
+      );
+    }
+    if (!fitsGold) {
+      warns.push(
+        `<div class="warn-box">⚠ Total Gold (${fmtGold(goldTotal, allVer)}) exceeds your ${fmtGold(settings.goldBudget)} budget.</div>`
+      );
+    }
+    if (staleLegs.length) {
+      warns.push(
+        `<div class="warn-box">⚠ ${esc(staleLegs.join(" · "))}. Double-check Ange's live book.</div>`
+      );
+    }
 
+    const pSign = profitA > 0 ? "+" : profitA < 0 ? "-" : "";
+    const pctSign = profitA > 0 ? "+" : "";
     resEl.innerHTML = `
-      ${goBanner}
       <div class="metrics">
         <div class="metric">
-          <span class="metric-lbl">Profit (${fmtNum(q0, 0)} → ${fmtNum(q3, 0)} ${esc(c0.short)})</span>
-          <span class="metric-val ${profitA > 0 ? "pos" : "warn"}">${profitA >= 0 ? "+" : ""}${fmtProfitInDisplayUnit(profitDiv)} (${profitA >= 0 ? "+" : ""}${fmtNum(pct, 1)}%)</span>
+          <div class="metric-head">
+            <span class="metric-lbl">Profit (${fmtNum(q0, 0)} → ${fmtNum(q3, 0)} ${esc(c0.short)})</span>
+            ${floorPill}
+          </div>
+          <span class="metric-val ${good ? "pos" : "warn"}">${pSign}${fmtProfitInDisplayUnit(Math.abs(profitDiv))} (${pctSign}${fmtNum(pct, 1)}%)</span>
         </div>
         <div class="metric">
-          <span class="metric-lbl">Total Gold (3 orders)</span>
+          <span class="metric-lbl">Gold (3 orders)</span>
           <span class="metric-val gold">${fmtGold(goldTotal, allVer)} (${fmtNum(chaosPer1k, 2)}c/1k)</span>
         </div>
       </div>
       ${renderLoopProbBox(loopCheck, cs)}
-      ${simNote}${staleBox}`;
+      ${simNote}${warns.join("")}`;
 
     beEl.textContent = `Step 3 needs at least ${fmtNum(breakEvenA, 0)} ${c0.short} to profit (${fmtNum(floorTargetA, 0)} ${c0.short} to clear +${settings.minLoopProfitChaos}c).`;
     midEl.innerHTML =
@@ -1642,17 +1902,20 @@
     });
 
     const changeLoopCurrency = (slot, newId) => {
+      loopSwapSnap = null;
       const existing = loopState.ids.indexOf(newId);
       if (existing !== -1 && existing !== slot) {
         [loopState.ids[slot], loopState.ids[existing]] = [loopState.ids[existing], loopState.ids[slot]];
       } else {
         loopState.ids[slot] = newId;
       }
+      setActivePair(loopState.ids[1], loopState.ids[0]);
       resetLoopFromRef();
     };
     [0, 1, 2].forEach((slot) => {
       $(`loop-c${slot}`).addEventListener("change", (e) => changeLoopCurrency(slot, e.target.value));
     });
+    $("loop-swap-1").addEventListener("click", () => swapLoopStep1(true));
 
     [0, 1, 2, 3].forEach((i) => {
       const inp = $(`loop-q${i}`);
@@ -1665,16 +1928,32 @@
       });
     });
 
-    ["loop-mid-b", "loop-unwind-rate"].forEach((id) => {
+    ["loop-mid-b", "loop-unwind-rate", "loop-fee-0", "loop-fee-1", "loop-fee-2"].forEach((id) => {
       $(id).addEventListener("input", recalcLoop);
+    });
+    $("btn-save-loop-fees").addEventListener("click", () => {
+      [0, 1, 2].forEach((i) => {
+        const f = parseInt($(`loop-fee-${i}`).value, 10);
+        if (loopState.ids[i] && f > 0) customFees[loopState.ids[i]] = f;
+      });
+      saveJson(STORAGE_FEES, customFees);
+      refreshAllFeeInputs();
+      renderOpportunities();
+      recalcRoundTrip();
+      recalcOvernight();
+      recalcLoop();
     });
 
     $("btn-loop-rotate").addEventListener("click", () => {
+      loopSwapSnap = null;
       loopState.ids = [loopState.ids[1], loopState.ids[2], loopState.ids[0]];
+      setActivePair(loopState.ids[1], loopState.ids[0]);
       resetLoopFromRef();
     });
     $("btn-loop-reverse").addEventListener("click", () => {
+      loopSwapSnap = null;
       loopState.ids = [loopState.ids[0], loopState.ids[2], loopState.ids[1]];
+      setActivePair(loopState.ids[1], loopState.ids[0]);
       resetLoopFromRef();
     });
     const scaleLoop = (factor) => {
@@ -1776,70 +2055,18 @@
       saveJson(STORAGE_SETTINGS, settings);
       closeSettings();
       renderOpportunities();
-      recalcLive();
+      recalcRoundTrip();
       recalcOvernight();
       recalcLoop();
     });
 
-    // Calculator mode & rate style toggles
+    // Calculator mode tabs
     document.querySelectorAll("[data-calc-mode]").forEach((b) => {
       b.addEventListener("click", () => setCalcMode(b.getAttribute("data-calc-mode")));
     });
-    document.querySelectorAll("[data-rate-style]").forEach((b) => {
-      b.addEventListener("click", () => {
-        settings.rateStyle = b.getAttribute("data-rate-style");
-        saveJson(STORAGE_SETTINGS, settings);
-        applyRateStyleUI();
-      });
-    });
 
-    // 2-way calculator events
-    document.getElementById("calc-base").addEventListener("change", () => syncCalculatorRef(true));
-    document.getElementById("calc-quote").addEventListener("change", () => syncCalculatorRef(true));
-    document.getElementById("btn-swap-pair").addEventListener("click", swapRoundTrip);
-
-    ["calc-bid-q", "calc-bid-b", "calc-ask-q", "calc-ask-b"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", syncTwoWayRatioToDecimal);
-    });
-    ["calc-bid", "calc-ask"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", syncTwoWayDecimalToRatio);
-    });
-    ["calc-qty", "calc-fee-base", "calc-fee-quote"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", recalcLive);
-    });
+    wireRoundTrip();
     wireOvernight();
-
-    document.querySelectorAll("[data-qty]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.getElementById("calc-qty").value = btn.getAttribute("data-qty");
-        recalcLive();
-      });
-    });
-
-    document.getElementById("btn-qty-budget").addEventListener("click", () => {
-      const baseC = currenciesById.get(document.getElementById("calc-base").value);
-      if (baseC && baseC.div_value > 0) {
-        const maxQty = Math.max(1, Math.floor(settings.divBudget / baseC.div_value));
-        document.getElementById("calc-qty").value = maxQty;
-        recalcLive();
-      }
-    });
-
-    document.getElementById("btn-save-fees").addEventListener("click", () => {
-      const baseId = document.getElementById("calc-base").value;
-      const quoteId = document.getElementById("calc-quote").value;
-      const fb = parseInt(document.getElementById("calc-fee-base").value, 10);
-      const fq = parseInt(document.getElementById("calc-fee-quote").value, 10);
-      if (fb > 0) customFees[baseId] = fb;
-      if (fq > 0) customFees[quoteId] = fq;
-      saveJson(STORAGE_FEES, customFees);
-      syncCalculatorRef(false);
-      renderOvernightInputs();
-      renderOpportunities();
-      recalcLoop();
-    });
-
-    // 3-Leg Loop calculator events
     wireLoop();
   }
 

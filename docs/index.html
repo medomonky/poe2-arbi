@@ -139,7 +139,7 @@
     <section id="tab-calculator" class="tab-panel">
       <div class="card calc-card">
         <div class="calc-header">
-          <h2>Live In-Game Calculator</h2>
+          <h2>Calculator</h2>
           <div class="mini-pills">
             <button class="mini-pill active" data-calc-mode="roundtrip">Round-Trip</button>
             <button class="mini-pill" data-calc-mode="overnight">Overnight</button>
@@ -147,110 +147,85 @@
           </div>
         </div>
 
-        <div class="input-mode-row" id="wrap-rate-style">
-          <span class="input-mode-lbl">Price Input Style:</span>
-          <div class="mini-pills">
-            <button class="mini-pill active" data-rate-style="ratio">Ange Ratio (X : Y)</button>
-            <button class="mini-pill" data-rate-style="decimal">Decimal</button>
-          </div>
-        </div>
-
-        <!-- ROUND-TRIP CALCULATOR SECTION -->
-        <div id="calc-two-way">
-          <div class="pair-select-grid">
-            <label>
-              <span>Base Currency (Higher value)</span>
-              <select id="calc-base"></select>
-            </label>
-            <button id="btn-swap-pair" class="swap-btn" title="Swap Base & Quote" aria-label="Swap">⇄</button>
-            <label>
-              <span>Quote Currency (Paid in)</span>
-              <select id="calc-quote"></select>
-            </label>
+        <!-- ROUND-TRIP CALCULATOR: two chained Buying / Selling cards matching Ange -->
+        <div id="calc-roundtrip">
+          <div class="calc-subbar">
+            <span class="calc-subhint">2 orders · Buy low, then sell back</span>
+            <button type="button" id="rt-reset" class="btn-secondary btn-sm">Reset 24h</button>
           </div>
 
-          <div id="calc-ref-bar" class="ref-bar">Reference 24h VWAP: —</div>
-          <div id="calc-game-hint" class="game-hint"></div>
-
-          <!-- Decimal inputs -->
-          <div id="two-way-decimal" class="input-grid hidden">
-            <label>
-              <span id="lbl-bid">Competing Trades, top row (your buy price)</span>
-              <input type="number" id="calc-bid" step="any" min="0" inputmode="decimal" placeholder="e.g. 20.2" />
-            </label>
-            <label id="wrap-ask">
-              <span id="lbl-ask">Available Trades, top row (your sell price)</span>
-              <input type="number" id="calc-ask" step="any" min="0" inputmode="decimal" placeholder="e.g. 21.4" />
-            </label>
-          </div>
-
-          <!-- Ange whole-number X:Y ratio inputs -->
-          <div id="two-way-ratio" class="ratio-stack">
-            <div class="ratio-box">
-              <div class="ratio-head">
-                <span id="lbl-ratio-bid">Competing Trades, top row (your buy price)</span>
-                <small id="sub-ratio-bid" class="ratio-sub">—</small>
+          <div class="loop-steps">
+            <div class="loop-step">
+              <div class="loop-step-head">
+                <span class="loop-step-title">Step 1 · Buy low <span id="rt-prob-0" class="loop-prob-pill hidden"></span></span>
+                <small id="rt-meta-0" class="loop-step-meta">—</small>
               </div>
-              <div class="ratio-pair">
-                <input type="number" id="calc-bid-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
-                <span class="ratio-unit" id="ru-bid-b">Div</span>
-                <span class="ratio-colon">:</span>
-                <input type="number" id="calc-bid-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-bid-q">Chaos</span>
+              <div class="ov-grid loop-step-grid">
+                <div class="ov-box ov-buy">
+                  <label class="ov-title" for="rt-buy-id">Buying</label>
+                  <select id="rt-buy-id"></select>
+                  <input type="number" id="rt-buy-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you buy" />
+                </div>
+                <button type="button" id="rt-swap" class="swap-btn" title="Swap" aria-label="Swap buying and selling">⇄</button>
+                <div class="ov-box ov-sell">
+                  <label class="ov-title" for="rt-sell-id">Selling</label>
+                  <select id="rt-sell-id"></select>
+                  <input type="number" id="rt-pay-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you pay" />
+                </div>
               </div>
             </div>
-            <div class="ratio-box">
-              <div class="ratio-head">
-                <span id="lbl-ratio-ask">Available Trades, top row (your sell price)</span>
-                <small id="sub-ratio-ask" class="ratio-sub">—</small>
+
+            <div class="loop-step">
+              <div class="loop-step-head">
+                <span class="loop-step-title">Step 2 · Sell back <span id="rt-prob-1" class="loop-prob-pill hidden"></span></span>
+                <small id="rt-meta-1" class="loop-step-meta">—</small>
               </div>
-              <div class="ratio-pair">
-                <input type="number" id="calc-ask-b" step="any" min="0" inputmode="decimal" placeholder="Base" value="1" />
-                <span class="ratio-unit" id="ru-ask-b">Div</span>
-                <span class="ratio-colon">:</span>
-                <input type="number" id="calc-ask-q" step="any" min="0" inputmode="decimal" placeholder="Quote" />
-                <span class="ratio-unit" id="ru-ask-q">Chaos</span>
+              <div class="ov-grid loop-step-grid">
+                <div class="ov-box ov-buy">
+                  <label class="ov-title" for="rt-recv-qty">Buying back</label>
+                  <div class="ov-carried-name" id="rt-b2-name">—</div>
+                  <input type="number" id="rt-recv-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you receive back" />
+                </div>
+                <span class="loop-arrow" aria-hidden="true">←</span>
+                <div class="ov-box ov-sell ov-carried">
+                  <div class="ov-title">Selling</div>
+                  <div class="ov-carried-name" id="rt-s2-name">—</div>
+                  <div class="ov-carried-qty" id="rt-s2-qty">—</div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div class="input-grid">
-            <label>
-              <span>Order Size (<span id="lbl-qty-unit">Base</span>)</span>
-              <input type="number" id="calc-qty" step="1" min="1" value="1" inputmode="numeric" />
-            </label>
-            <div class="quick-qty">
-              <span>Quick size</span>
-              <div class="quick-qty-btns">
-                <button type="button" data-qty="1">1</button>
-                <button type="button" data-qty="2">2</button>
-                <button type="button" data-qty="5">5</button>
-                <button type="button" data-qty="10">10</button>
-                <button type="button" id="btn-qty-budget">Max</button>
-              </div>
-            </div>
-          </div>
+          <div id="rt-results" class="calc-results"></div>
 
           <details class="fee-override">
-            <summary>Gold fees per unit (<span id="lbl-fee-summary">—</span>)</summary>
+            <summary>Options &amp; gold fees (<span id="rt-fee-summary">—</span>)</summary>
+            <div class="loop-tools-btns loop-tools-3">
+              <button type="button" id="rt-half" class="btn-secondary btn-sm">½×</button>
+              <button type="button" id="rt-double" class="btn-secondary btn-sm">2×</button>
+              <button type="button" id="rt-max" class="btn-secondary btn-sm">Max budget</button>
+            </div>
             <div class="input-grid">
               <label>
-                <span id="lbl-fee-base">Base Gold / unit</span>
-                <input type="number" id="calc-fee-base" min="0" step="10" inputmode="numeric" />
+                <span id="lbl-rt-fee-buy">Buying Gold / unit</span>
+                <input type="number" id="rt-fee-buy" min="0" step="10" inputmode="numeric" />
               </label>
               <label>
-                <span id="lbl-fee-quote">Quote Gold / unit</span>
-                <input type="number" id="calc-fee-quote" min="0" step="10" inputmode="numeric" />
+                <span id="lbl-rt-fee-sell">Selling Gold / unit</span>
+                <input type="number" id="rt-fee-sell" min="0" step="10" inputmode="numeric" />
               </label>
             </div>
-            <button type="button" id="btn-save-fees" class="btn-secondary btn-sm">Save custom Gold fees locally</button>
+            <button type="button" id="btn-save-rt-fees" class="btn-secondary btn-sm">Save custom Gold fees</button>
           </details>
-
-          <div id="calc-results" class="calc-results"></div>
         </div>
 
-        <!-- OVERNIGHT CALCULATOR: same two boxes as the in-game exchange -->
+        <!-- OVERNIGHT CALCULATOR: one Buying / Selling card matching Ange -->
         <div id="calc-overnight" class="hidden">
+          <div class="calc-subbar">
+            <span class="calc-subhint">1 order · Park a lowball or highball</span>
+            <button type="button" id="ov-reset-all" class="btn-secondary btn-sm">Reset 24h</button>
+          </div>
+
           <div class="ov-grid">
             <div class="ov-box ov-buy">
               <label class="ov-title" for="ov-buy-id">Buying</label>
@@ -264,6 +239,7 @@
               <input type="number" id="ov-sell-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you give" />
             </div>
           </div>
+
           <div class="ov-market">
             <label for="ov-market">Normal price: 1 <span id="ov-market-one">Div</span> =</label>
             <input type="number" id="ov-market" step="any" min="0" inputmode="decimal" />
@@ -271,8 +247,15 @@
             <button type="button" id="ov-market-reset" class="btn-secondary btn-sm hidden">Use 24h</button>
           </div>
           <div class="hit-note ov-market-note" id="ov-market-note"></div>
+
+          <div id="ov-results" class="calc-results"></div>
+
           <details class="fee-override">
-            <summary>Gold fee per unit (<span id="ov-fee-summary">—</span>)</summary>
+            <summary>Options &amp; gold fees (<span id="ov-fee-summary">—</span>)</summary>
+            <div class="loop-tools-btns loop-tools-2">
+              <button type="button" id="ov-half" class="btn-secondary btn-sm">½×</button>
+              <button type="button" id="ov-double" class="btn-secondary btn-sm">2×</button>
+            </div>
             <div class="input-grid">
               <label>
                 <span id="lbl-ov-fee-buy">Buying Gold / unit</span>
@@ -283,12 +266,11 @@
               </div>
             </div>
           </details>
-          <div id="ov-results" class="calc-results"></div>
         </div>
 
         <!-- 3-LEG LOOP CALCULATOR: three chained Buying / Selling cards matching Ange -->
         <div id="calc-loop" class="hidden">
-          <div class="loop-exec-row">
+          <div class="calc-subbar">
             <div class="mini-pills">
               <button class="mini-pill active" data-loop-exec="sequential">1 → 2 → 3</button>
               <button class="mini-pill" data-loop-exec="simultaneous">All 3 at once</button>
@@ -309,7 +291,7 @@
                   <select id="loop-c1"></select>
                   <input type="number" id="loop-q1" step="1" min="1" inputmode="numeric" aria-label="Step 1 amount bought" />
                 </div>
-                <span class="loop-arrow" aria-hidden="true">←</span>
+                <button type="button" id="loop-swap-1" class="swap-btn" title="Swap Step 1" aria-label="Swap Step 1 buying and selling">⇄</button>
                 <div class="ov-box ov-sell">
                   <label class="ov-title" for="loop-c0">Selling</label>
                   <select id="loop-c0"></select>
@@ -364,7 +346,7 @@
           <div id="loop-results" class="calc-results"></div>
 
           <details class="fee-override">
-            <summary>Tools &amp; mid-loop options</summary>
+            <summary>Options &amp; gold fees (<span id="loop-fee-summary">—</span>)</summary>
             <div class="loop-tools-btns">
               <button type="button" id="btn-loop-rotate" class="btn-secondary btn-sm">↻ Rotate</button>
               <button type="button" id="btn-loop-reverse" class="btn-secondary btn-sm">⇄ Reverse</button>
@@ -383,6 +365,21 @@
               </label>
             </div>
             <div id="loop-mid-result"></div>
+            <div class="loop-fee-grid">
+              <label>
+                <span id="lbl-loop-fee-0">A Gold</span>
+                <input type="number" id="loop-fee-0" min="0" step="10" inputmode="numeric" />
+              </label>
+              <label>
+                <span id="lbl-loop-fee-1">B Gold</span>
+                <input type="number" id="loop-fee-1" min="0" step="10" inputmode="numeric" />
+              </label>
+              <label>
+                <span id="lbl-loop-fee-2">C Gold</span>
+                <input type="number" id="loop-fee-2" min="0" step="10" inputmode="numeric" />
+              </label>
+            </div>
+            <button type="button" id="btn-save-loop-fees" class="btn-secondary btn-sm">Save custom Gold fees</button>
           </details>
         </div>
       </div>
