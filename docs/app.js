@@ -5,6 +5,20 @@
   // needs its own storage keys, and it reads the live site's hourly market data.
   const IS_TEST = location.pathname.includes("/test/");
   const STORAGE_PREFIX = IS_TEST ? "poe2arb_test_" : "poe2arb_";
+
+  // Self-heal before any DOM access if stale HTTP-cached HTML is ever paired with this newer app.js.
+  if (!document.getElementById("search-combo") || !document.getElementById("rt-buy-id")) {
+    const reloadKey = `${STORAGE_PREFIX}html_sync_v15`;
+    try {
+      if (!sessionStorage.getItem(reloadKey)) {
+        sessionStorage.setItem(reloadKey, "1");
+        location.reload();
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
   const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
   const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
 
@@ -26,6 +40,9 @@
   };
 
   let marketData = null;
+  let marketLoading = false;
+  let marketLoadSeq = 0;
+  let activeMarketAbort = null;
   let currenciesById = new Map();
   let pairLookup = new Map();
   let currentMode = "short_term"; // short_term | passive | overnight | loops
@@ -207,13 +224,23 @@
   // DATA LOADING
   // =========================================================================
   async function loadMarketData(forceBust = false) {
+    if (activeMarketAbort) activeMarketAbort.abort();
+    const seq = ++marketLoadSeq;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    activeMarketAbort = ctrl;
+    marketLoading = true;
+
     const ageEl = document.getElementById("data-age");
     ageEl.textContent = "Loading…";
+    let timer = null;
     try {
       const qs = forceBust ? `?t=${Date.now()}` : "";
-      const resp = await fetch(`${DATA_URL}${qs}`);
+      if (ctrl) timer = setTimeout(() => ctrl.abort(), 12000);
+      const resp = await fetch(`${DATA_URL}${qs}`, ctrl ? { signal: ctrl.signal } : undefined);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      marketData = await resp.json();
+      const data = await resp.json();
+      if (seq !== marketLoadSeq) return;
+      marketData = data;
 
       currenciesById.clear();
       for (const c of marketData.currencies || []) {
@@ -236,10 +263,18 @@
       recalcOvernight();
       recalcLoop();
     } catch (err) {
+      if (seq !== marketLoadSeq) return;
+      const msg = err && err.name === "AbortError" ? "Request timed out — tap ↻ to retry" : err.message;
       ageEl.textContent = "Offline / Error";
       ageEl.classList.add("stale");
       document.getElementById("cards-list").innerHTML =
-        `<div class="empty-state">Could not load market data (${esc(err.message)}).<br/>You can still use the <strong>Calculator</strong> offline.</div>`;
+        `<div class="empty-state">Could not load market data (${esc(msg)}).<br/>You can still use the <strong>Calculator</strong> offline.</div>`;
+    } finally {
+      clearTimeout(timer);
+      if (seq === marketLoadSeq) {
+        marketLoading = false;
+        activeMarketAbort = null;
+      }
     }
   }
 
@@ -669,6 +704,7 @@
     const combo = document.getElementById("search-combo");
     const iconEl = document.getElementById("search-picked-icon");
     const clearBtn = document.getElementById("btn-search-clear");
+    if (!input || !combo || !iconEl || !clearBtn) return;
     const picked = searchCurrencyId ? currenciesById.get(searchCurrencyId) : null;
 
     combo.classList.toggle("is-picked", Boolean(picked));
@@ -2559,6 +2595,22 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
+
+  // Recover if Android/iOS Back button restores a half-loaded page from bfcache,
+  // and keep the "Data Xm old" badge fresh when returning to the tab.
+  const handleResume = (forceRetry) => {
+    if (!marketData && (forceRetry || !marketLoading)) {
+      loadMarketData(false);
+    } else if (marketData) {
+      updateHeader();
+    }
+  };
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) handleResume(true);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") handleResume(false);
+  });
 
   wireEvents();
   loadMarketData(false);

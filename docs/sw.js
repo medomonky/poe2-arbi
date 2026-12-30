@@ -1,7 +1,8 @@
 // Live and test (/test/) versions share one origin, so each only touches its own caches.
 const IS_TEST = self.registration.scope.includes("/test/");
 const CACHE_PREFIX = IS_TEST ? "poe2-arb-test-" : "poe2-arb-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v14`;
+const CACHE_NAME = `${CACHE_PREFIX}v15`;
+const NETWORK_TIMEOUT_MS = 5000;
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -14,7 +15,19 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        SHELL_ASSETS.map((asset) => {
+          const absUrl = new URL(asset, self.location.href).href;
+          return fetch(new Request(absUrl, { cache: "no-cache", credentials: "same-origin" })).then((resp) => {
+            if (resp.status !== 200 || resp.redirected) {
+              throw new Error(`Failed to precache ${asset}: HTTP ${resp.status}`);
+            }
+            return cache.put(absUrl, resp);
+          });
+        })
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -30,23 +43,65 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  if (event.request.cache === "only-if-cached" && event.request.mode !== "same-origin") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Normalize cache key without query string so ?t= refresh never breaks offline cache
+  // Normalize cache key without query string so ?t= or ?v= never breaks offline cache
   const canonicalKey = url.origin + url.pathname;
+  const isNav = event.request.mode === "navigate";
 
-  // Network-first for both market JSON and app shell so code updates and hourly data
-  // always reach users when online, with seamless offline fallback from cache.
+  // Bypass stale HTTP cache (GitHub Pages sends max-age=600) so HTML and JS never get out of sync.
+  let fetchReq;
+  try {
+    fetchReq = isNav
+      ? new Request(event.request.url, { cache: "no-cache", credentials: "same-origin" })
+      : new Request(event.request, { cache: "no-cache" });
+  } catch {
+    fetchReq = event.request;
+  }
+
+  // Start network request immediately so cache lookup adds zero latency.
+  const netPromise = fetch(fetchReq).then((resp) => {
+    if (resp.status === 200 && !resp.redirected) {
+      const clone = resp.clone();
+      const putPromise = caches
+        .open(CACHE_NAME)
+        .then((cache) => cache.put(canonicalKey, clone))
+        .catch(() => {});
+      event.waitUntil(putPromise);
+    }
+    return resp;
+  });
+
   event.respondWith(
-    fetch(event.request)
-      .then((resp) => {
-        if (resp.ok) {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(canonicalKey, clone));
-        }
+    (async () => {
+      const cached = await caches.match(canonicalKey, { ignoreSearch: true });
+      const handleResp = (resp) => {
+        if (resp.redirected && isNav) return Response.redirect(resp.url, 302);
+        if (!resp.ok && cached) return cached;
         return resp;
-      })
-      .catch(() => caches.match(canonicalKey, { ignoreSearch: true }))
+      };
+
+      if (!cached) {
+        return netPromise.then(handleResp);
+      }
+
+      let timer;
+      try {
+        const resp = await Promise.race([
+          netPromise,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("timeout")), NETWORK_TIMEOUT_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+        return handleResp(resp);
+      } catch {
+        clearTimeout(timer);
+        netPromise.catch(() => {});
+        return cached;
+      }
+    })()
   );
 });
