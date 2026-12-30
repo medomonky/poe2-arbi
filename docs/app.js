@@ -12,7 +12,7 @@
     !document.getElementById("rt-buy-id") ||
     !document.getElementById("calc-picker-menu")
   ) {
-    const reloadKey = `${STORAGE_PREFIX}html_sync_v17`;
+    const reloadKey = `${STORAGE_PREFIX}html_sync_v18`;
     try {
       if (!sessionStorage.getItem(reloadKey)) {
         sessionStorage.setItem(reloadKey, "1");
@@ -40,7 +40,7 @@
     loopFloorOnly: true,
     loopSimultaneous: false,
     hideHeavyQueues: false,
-    showOvernightGold: false, // the two gold blocks on Overnight cards
+    showCardGold: false, // the two gold blocks on Short-Term, Passive, and Overnight cards
   };
 
   let marketData = null;
@@ -95,6 +95,9 @@
   };
 
   let settings = loadJson(STORAGE_SETTINGS, DEFAULT_SETTINGS);
+  if (settings.showOvernightGold && !settings.showCardGold) {
+    settings.showCardGold = true;
+  }
   let customFees = loadJson(STORAGE_FEES, {});
 
   function loadJson(key, fallback) {
@@ -1109,6 +1112,17 @@
       </div>`;
 
     if (item.mode === "short_term") {
+      const goldBlocks = settings.showCardGold
+        ? `
+            <div class="metric">
+              <span class="metric-lbl">Buy Leg / Sell Leg Gold</span>
+              <span class="metric-val gold">${fmtGold(gm.buyGold, bFee.verified)} / ${fmtGold(gm.sellGold, qFee.verified)}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-lbl">Round-Trip Gold / Div</span>
+              <span class="metric-val gold">${fmtGold(gm.goldPerDiv, feesVerified)}</span>
+            </div>`
+        : "";
       return `
         <article class="card">
           ${headerHtml}
@@ -1121,14 +1135,7 @@
               <span class="metric-lbl">Bounce / Drift Ratio</span>
               <span class="metric-val">${fmtNum(item.bounce_ratio, 1)}× (drift ${fmtNum(item.typical_drift_pct, 1)}%)</span>
             </div>
-            <div class="metric">
-              <span class="metric-lbl">Buy Leg / Sell Leg Gold</span>
-              <span class="metric-val gold">${fmtGold(gm.buyGold, bFee.verified)} / ${fmtGold(gm.sellGold, qFee.verified)}</span>
-            </div>
-            <div class="metric">
-              <span class="metric-lbl">Round-Trip Gold / Div</span>
-              <span class="metric-val gold">${fmtGold(gm.goldPerDiv, feesVerified)}</span>
-            </div>
+            ${goldBlocks}
           </div>
           ${sparkHtml}
           <div class="card-actions">
@@ -1138,6 +1145,17 @@
     }
 
     if (item.mode === "passive") {
+      const goldBlocks = settings.showCardGold
+        ? `
+            <div class="metric">
+              <span class="metric-lbl">Eff. Gold / Fill (incl. misses)</span>
+              <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-lbl">Chaos / 1k Eff. Gold</span>
+              <span class="metric-val pos">${fmtNum(gm.chaosPer1kEff, 2)} c</span>
+            </div>`
+        : "";
       return `
         <article class="card">
           ${headerHtml}
@@ -1160,14 +1178,7 @@
               <span class="metric-lbl">Gross Profit per Flip</span>
               <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.profit_div)} (${item.target_spread_pct}%)</span>
             </div>
-            <div class="metric">
-              <span class="metric-lbl">Eff. Gold / Fill (incl. misses)</span>
-              <span class="metric-val gold">${fmtGold(gm.effGold, feesVerified)}</span>
-            </div>
-            <div class="metric">
-              <span class="metric-lbl">Chaos / 1k Eff. Gold</span>
-              <span class="metric-val pos">${fmtNum(gm.chaosPer1kEff, 2)} c</span>
-            </div>
+            ${goldBlocks}
           </div>
           ${sparkHtml}
           <div class="card-actions">
@@ -1177,7 +1188,7 @@
     }
 
     // OVERNIGHT MODE
-    const goldBlocks = settings.showOvernightGold
+    const goldBlocks = settings.showCardGold
       ? `
           <div class="metric">
             <span class="metric-lbl">Gold Risked If Cancelled</span>
@@ -2837,7 +2848,7 @@
     document.getElementById("set-div-budget").value = settings.divBudget;
     document.getElementById("set-loop-floor").value = settings.minLoopProfitChaos;
     document.getElementById("set-display-unit").value = settings.displayUnit;
-    document.getElementById("set-overnight-gold").checked = Boolean(settings.showOvernightGold);
+    document.getElementById("set-card-gold").checked = Boolean(settings.showCardGold);
     document.getElementById("settings-modal").classList.remove("hidden");
   }
 
@@ -2900,7 +2911,8 @@
       settings.divBudget = Math.max(0.1, parseFloat(document.getElementById("set-div-budget").value) || 10);
       settings.minLoopProfitChaos = Math.max(0, parseFloat(document.getElementById("set-loop-floor").value) || 0);
       settings.displayUnit = document.getElementById("set-display-unit").value;
-      settings.showOvernightGold = document.getElementById("set-overnight-gold").checked;
+      settings.showCardGold = document.getElementById("set-card-gold").checked;
+      delete settings.showOvernightGold;
       saveJson(STORAGE_SETTINGS, settings);
       closeSettings();
       renderOpportunities();
