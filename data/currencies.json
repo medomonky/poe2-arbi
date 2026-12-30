@@ -18,7 +18,7 @@
       "hub": true,
       "gold_fee": 800,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp"
+      "icon": "icons/currencymodvalues.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyRerollRare",
@@ -29,7 +29,7 @@
       "hub": true,
       "gold_fee": 160,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp"
+      "icon": "icons/currencyrerollrare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToRare",
@@ -40,7 +40,7 @@
       "hub": true,
       "gold_fee": 120,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp"
+      "icon": "icons/currencyaddmodtorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyDuplicate",
@@ -51,7 +51,7 @@
       "hub": false,
       "gold_fee": 25000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyduplicate.webp"
+      "icon": "icons/currencyduplicate.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyHinekorasLock",
@@ -62,7 +62,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/hinekoraslock.webp"
+      "icon": "icons/hinekoraslock.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyRemoveMod",
@@ -73,7 +73,7 @@
       "hub": false,
       "gold_fee": 1000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/annullorb.webp"
+      "icon": "icons/annullorb.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyFractureRare",
@@ -84,7 +84,7 @@
       "hub": false,
       "gold_fee": 1000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/fracturingorb.webp"
+      "icon": "icons/fracturingorb.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeRandomly",
@@ -95,7 +95,7 @@
       "hub": false,
       "gold_fee": 1000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgradetounique.webp"
+      "icon": "icons/currencyupgradetounique.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyCorrupt",
@@ -106,7 +106,7 @@
       "hub": false,
       "gold_fee": 160,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyvaal.webp"
+      "icon": "icons/currencyvaal.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeToRare",
@@ -117,7 +117,7 @@
       "hub": false,
       "gold_fee": 200,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgradetorare.webp"
+      "icon": "icons/currencyupgradetorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeMagicToRare",
@@ -128,7 +128,7 @@
       "hub": false,
       "gold_fee": 120,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgrademagictorare.webp"
+      "icon": "icons/currencyupgrademagictorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeMagicToRare2",
@@ -139,7 +139,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgrademagictorare.webp"
+      "icon": "icons/currencyupgrademagictorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeMagicToRare3",
@@ -150,7 +150,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgrademagictorare.webp"
+      "icon": "icons/currencyupgrademagictorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToRare2",
@@ -161,7 +161,7 @@
       "hub": false,
       "gold_fee": 360,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp"
+      "icon": "icons/currencyaddmodtorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToRare3",
@@ -172,7 +172,7 @@
       "hub": false,
       "gold_fee": 1000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtorare.webp"
+      "icon": "icons/currencyaddmodtorare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyRerollRare2",
@@ -183,7 +183,7 @@
       "hub": false,
       "gold_fee": 500,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp"
+      "icon": "icons/currencyrerollrare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyRerollRare3",
@@ -194,7 +194,7 @@
       "hub": false,
       "gold_fee": 1500,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollrare.webp"
+      "icon": "icons/currencyrerollrare.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeToMagic",
@@ -205,7 +205,7 @@
       "hub": false,
       "gold_fee": 50,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgradetomagic.webp"
+      "icon": "icons/currencyupgradetomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeToMagic2",
@@ -216,7 +216,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgradetomagic.webp"
+      "icon": "icons/currencyupgradetomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyUpgradeToMagic3",
@@ -227,7 +227,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyupgradetomagic.webp"
+      "icon": "icons/currencyupgradetomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToMagic",
@@ -238,7 +238,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtomagic.webp"
+      "icon": "icons/currencyaddmodtomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToMagic2",
@@ -249,7 +249,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtomagic.webp"
+      "icon": "icons/currencyaddmodtomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddModToMagic3",
@@ -260,7 +260,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddmodtomagic.webp"
+      "icon": "icons/currencyaddmodtomagic.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddSkillGemSocket3",
@@ -271,7 +271,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollsocketnumbers01.webp"
+      "icon": "icons/currencyrerollsocketnumbers01.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddSkillGemSocket4",
@@ -282,7 +282,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollsocketnumbers02.webp"
+      "icon": "icons/currencyrerollsocketnumbers02.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddSkillGemSocket5",
@@ -293,7 +293,7 @@
       "hub": false,
       "gold_fee": 1000,
       "gold_fee_verified": true,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyrerollsocketnumbers03.webp"
+      "icon": "icons/currencyrerollsocketnumbers03.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyAddEquipmentSocket",
@@ -304,7 +304,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyaddequipmentsocket.webp"
+      "icon": "icons/currencyaddequipmentsocket.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyGemQuality",
@@ -315,7 +315,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencygemquality.webp"
+      "icon": "icons/currencygemquality.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyFlaskQuality",
@@ -326,7 +326,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyflaskquality.webp"
+      "icon": "icons/currencyflaskquality.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyMagicQuality",
@@ -337,7 +337,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyweaponmagicquality.webp"
+      "icon": "icons/currencyweaponmagicquality.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyWeaponQuality",
@@ -348,7 +348,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyweaponquality.webp"
+      "icon": "icons/currencyweaponquality.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyArmourQuality",
@@ -359,7 +359,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyarmourquality.webp"
+      "icon": "icons/currencyarmourquality.webp"
     },
     {
       "id": "Metadata/Items/Currency/StrongboxKey",
@@ -370,7 +370,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/strongboxskeletonkey.webp"
+      "icon": "icons/strongboxskeletonkey.webp"
     },
     {
       "id": "Metadata/Items/Currency/CurrencyIdentification",
@@ -381,7 +381,7 @@
       "hub": false,
       "gold_fee": null,
       "gold_fee_verified": false,
-      "icon": "https://assets.poe.ninja/poe2/items/stackablecurrency/currencyidentification.webp"
+      "icon": "icons/currencyidentification.webp"
     }
   ]
 }
