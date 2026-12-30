@@ -7,7 +7,7 @@
   <title>PoE 2 Arbi</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=20" />
+  <link rel="stylesheet" href="styles.css?v=21" />
   <script>
     // Test version (served from /test/): own name, icon and label so it can't be mistaken for the live app.
     if (location.pathname.includes("/test/")) {
@@ -181,15 +181,22 @@
                 <div class="ov-box ov-buy">
                   <label class="ov-title" for="rt-buy-id">Buying</label>
                   <select id="rt-buy-id"></select>
-                  <input type="number" id="rt-buy-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you buy" />
+                  <input type="number" id="rt-buy-qty" data-amount="rt1" step="1" min="1" inputmode="numeric" aria-label="Amount you buy" />
                 </div>
                 <button type="button" id="rt-swap" class="swap-btn" title="Swap" aria-label="Swap buying and selling">⇄</button>
                 <div class="ov-box ov-sell">
                   <label class="ov-title" for="rt-sell-id">Selling</label>
                   <select id="rt-sell-id"></select>
-                  <input type="number" id="rt-pay-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you pay" />
+                  <input type="number" id="rt-pay-qty" data-amount="rt1" step="1" min="1" inputmode="numeric" aria-label="Amount you pay" />
                 </div>
               </div>
+              <div class="ratio-row">
+                <label for="rt1-ratio">Ratio: 1 <span id="rt1-ratio-one">—</span> =</label>
+                <input type="number" id="rt1-ratio" step="any" min="0" inputmode="decimal" />
+                <span id="rt1-ratio-unit">—</span>
+                <button type="button" class="btn-secondary btn-sm ratio-lock" data-ratio-lock title="Keep this ratio when you change an amount">🔒 Locked</button>
+              </div>
+              <div class="hit-note ratio-note" id="rt1-ratio-note" aria-live="polite"></div>
             </div>
 
             <div class="loop-step">
@@ -201,7 +208,7 @@
                 <div class="ov-box ov-buy">
                   <label class="ov-title" for="rt-recv-qty">Buying back</label>
                   <div class="ov-carried-name" id="rt-b2-name">—</div>
-                  <input type="number" id="rt-recv-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you receive back" />
+                  <input type="number" id="rt-recv-qty" data-amount="rt2" step="1" min="1" inputmode="numeric" aria-label="Amount you receive back" />
                 </div>
                 <span class="loop-arrow" aria-hidden="true">←</span>
                 <div class="ov-box ov-sell ov-carried">
@@ -210,6 +217,13 @@
                   <div class="ov-carried-qty" id="rt-s2-qty">—</div>
                 </div>
               </div>
+              <div class="ratio-row">
+                <label for="rt2-ratio">Ratio: 1 <span id="rt2-ratio-one">—</span> =</label>
+                <input type="number" id="rt2-ratio" step="any" min="0" inputmode="decimal" />
+                <span id="rt2-ratio-unit">—</span>
+                <button type="button" class="btn-secondary btn-sm ratio-lock" data-ratio-lock title="Keep this ratio when you change an amount">🔒 Locked</button>
+              </div>
+              <div class="hit-note ratio-note" id="rt2-ratio-note" aria-live="polite"></div>
             </div>
           </div>
 
@@ -247,15 +261,22 @@
             <div class="ov-box ov-buy">
               <label class="ov-title" for="ov-buy-id">Buying</label>
               <select id="ov-buy-id"></select>
-              <input type="number" id="ov-buy-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you want" />
+              <input type="number" id="ov-buy-qty" data-amount="ov" step="1" min="1" inputmode="numeric" aria-label="Amount you want" />
             </div>
             <button type="button" id="ov-swap" class="swap-btn" title="Swap" aria-label="Swap buying and selling">⇄</button>
             <div class="ov-box ov-sell">
               <label class="ov-title" for="ov-sell-id">Selling</label>
               <select id="ov-sell-id"></select>
-              <input type="number" id="ov-sell-qty" step="1" min="1" inputmode="numeric" aria-label="Amount you give" />
+              <input type="number" id="ov-sell-qty" data-amount="ov" step="1" min="1" inputmode="numeric" aria-label="Amount you give" />
             </div>
           </div>
+          <div class="ratio-row">
+            <label for="ov-ratio">Ratio: 1 <span id="ov-ratio-one">—</span> =</label>
+            <input type="number" id="ov-ratio" step="any" min="0" inputmode="decimal" />
+            <span id="ov-ratio-unit">—</span>
+            <button type="button" class="btn-secondary btn-sm ratio-lock" data-ratio-lock title="Keep this ratio when you change an amount">🔒 Locked</button>
+          </div>
+          <div class="hit-note ratio-note" id="ov-ratio-note" aria-live="polite"></div>
 
           <div class="ov-market">
             <label for="ov-market">Normal price: 1 <span id="ov-market-one">Div</span> =</label>
@@ -464,7 +485,7 @@
     </button>
   </nav>
 
-  <script src="history.js?v=20"></script>
-  <script src="app.js?v=20"></script>
+  <script src="history.js?v=21"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>

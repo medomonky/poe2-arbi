@@ -85,6 +85,10 @@
   // Overnight calculator: 1 trade (Buying / Selling boxes like the game).
   // market = how many of the cheaper item you normally get for 1 of the pricier one.
   let ov = { buyId: "", sellId: "", buyQty: 1, sellQty: 1, market: 0, marketManual: false };
+  // Prices are "how many you give (or get back) per 1 you buy". They stay exact while the amounts are
+  // whole numbers: ov.price for the one order, rt.payPrice / rt.recvPrice for the two steps.
+  // Locked: changing one amount moves the others along. Unlocked: changing an amount changes the price.
+  let ratioLocked = true;
   let loopExec = "sequential"; // sequential | simultaneous
 
   // 3-Leg Loop calculator state: A -> B -> C -> A with 4 whole amounts [startA, buyB, buyC, endA].
@@ -1679,6 +1683,8 @@
 
   function openItemInCalculator(item) {
     switchTab("calculator");
+    ratioLocked = true;
+    renderRatioLocks();
     if (item.mode === "loops") {
       loopState.ids = item.currencies.map((c) => c.id);
       loopState.q = [
@@ -1705,6 +1711,8 @@
         market: 0,
         marketManual: false,
       };
+      ov.card = { buyQty: ov.buyQty, sellQty: ov.sellQty };
+      readOvernightPrice();
       setActivePair(buy.id, sell.id);
       resetOvernightMarket();
       setCalcMode("overnight");
@@ -1735,6 +1743,7 @@
         recvQty: recv,
       };
     }
+    readRoundTripPrices();
     setCalcMode("roundtrip");
     renderRoundTripInputs();
   }
@@ -1781,7 +1790,120 @@
     renderLoopFeeInputs();
   }
 
+  // ---------- Ratio rows (Round-Trip and Overnight) ----------
+  /**
+   * How many of the other item go with `amount`, when 1 other item is worth `per` of this one.
+   * If the other item is the big one, takes the most that fit, so you never need more than you typed.
+   */
+  function matchAmount(amount, per) {
+    const n = per <= 1 ? Math.round(amount / per) : Math.floor((amount + 0.5 - 1e-6) / per + 1e-9);
+    return Math.max(1, n);
+  }
+
+  /** Whole amount of the item given for `buyQty`, at `price` each. */
+  function atPrice(buyQty, price) {
+    return Math.max(1, Math.round(buyQty * price));
+  }
+
+  // [pricier, cheaper] of two items, so prices read "1 Divine = 20 Chaos".
+  // Ties break deterministically by currency ID so swapping never flips which item is "pricier".
+  function byValue(idA, idB) {
+    const a = currenciesById.get(idA);
+    const b = currenciesById.get(idB);
+    const av = a?.div_value || 0;
+    const bv = b?.div_value || 0;
+    if (av !== bv) return av > bv ? [a, b] : [b, a];
+    return (a?.id || "") <= (b?.id || "") ? [a, b] : [b, a];
+  }
+
+  /** Turns a price per 1 bought into "1 pricier = X cheaper", and back. */
+  function flipPrice(price, buyId, otherId) {
+    return byValue(buyId, otherId)[0]?.id === buyId ? price : 1 / price;
+  }
+
+  /** Fills one ratio row. The note appears when whole numbers can't hit the ratio or the typed amount. */
+  function renderRatioRow(key, buyId, otherId, buyQty, otherQty, price) {
+    const [pricier, cheaper] = byValue(buyId, otherId);
+    if (!pricier || !cheaper) return;
+    const input = document.getElementById(`${key}-ratio`);
+    document.getElementById(`${key}-ratio-one`).textContent = pricier.short;
+    document.getElementById(`${key}-ratio-unit`).textContent = cheaper.short;
+    if (document.activeElement !== input) input.value = price > 0 ? fmtInputRate(flipPrice(price, buyId, otherId)) : "";
+
+    const actual = otherQty / buyQty;
+    const typed = document.activeElement?.dataset.amount === key ? parseFloat(document.activeElement.value) : NaN;
+    const typedOff = typed >= 1 && typed !== buyQty && typed !== otherQty;
+    const ratioOff = price > 0 && Math.abs(actual / price - 1) > 0.005;
+    const note = document.getElementById(`${key}-ratio-note`);
+    note.textContent =
+      buyQty >= 1 && otherQty >= 1 && (typedOff || ratioOff)
+        ? `Whole items only, so this uses ${fmtNum(otherQty, 0)} ${currenciesById.get(otherId).short} for ${fmtNum(buyQty, 0)} ${currenciesById.get(buyId).short}` +
+          (ratioOff ? ` (1 ${pricier.short} = ${fmtNum(flipPrice(actual, buyId, otherId), 2)} ${cheaper.short}).` : ".")
+        : "";
+  }
+
+  function renderRatioLocks() {
+    document.querySelectorAll("[data-ratio-lock]").forEach((b) => {
+      b.textContent = ratioLocked ? "🔒 Locked" : "🔓 Unlocked";
+      b.setAttribute("aria-pressed", String(ratioLocked));
+      b.classList.toggle("active", ratioLocked);
+    });
+  }
+
+  function wireRatioLocks() {
+    document.querySelectorAll("[data-ratio-lock]").forEach((b) => {
+      b.addEventListener("click", () => {
+        ratioLocked = !ratioLocked;
+        renderRatioLocks();
+      });
+    });
+    renderRatioLocks();
+  }
+
+  /** While typing, the field keeps what was typed; leaving it (or pressing Enter) shows the amount used. */
+  function wireAmount(id, onInput, currentQty) {
+    const el = document.getElementById(id);
+    el.addEventListener("input", () => onInput(Math.floor(parseFloat(el.value) || 0)));
+    const settle = () => {
+      const q = currentQty();
+      el.value = q >= 1 ? String(q) : "";
+    };
+    el.addEventListener("change", settle);
+    el.addEventListener("blur", () => {
+      settle();
+      recalcRoundTrip();
+      recalcOvernight();
+    });
+  }
+
+  function setInputUnlessTyping(id, value) {
+    const el = document.getElementById(id);
+    if (document.activeElement !== el) el.value = value >= 1 ? value : "";
+  }
+
   // ---------- Round-Trip calculator (2 chained Buying / Selling cards) ----------
+  /** Takes the prices from the amounts. */
+  function readRoundTripPrices() {
+    if (rt.buyQty >= 1 && rt.payQty >= 1) rt.payPrice = rt.payQty / rt.buyQty;
+    if (rt.buyQty >= 1 && rt.recvQty >= 1) rt.recvPrice = rt.recvQty / rt.buyQty;
+  }
+
+  /** Changes one amount ("buyQty", "payQty" or "recvQty") and moves the other two along at the same prices. */
+  function resizeRoundTrip(field, amount) {
+    if (!(amount >= 1) || !(rt.payPrice > 0) || !(rt.recvPrice > 0)) {
+      rt[field] = amount;
+      return;
+    }
+    if (field === "buyQty") {
+      // Buying the cheap item: fit whole numbers of the pricier one you pay with.
+      rt.buyQty = rt.payPrice < 1 ? Math.max(1, Math.round(matchAmount(amount, 1 / rt.payPrice) / rt.payPrice)) : amount;
+    } else {
+      rt.buyQty = matchAmount(amount, field === "payQty" ? rt.payPrice : rt.recvPrice);
+    }
+    rt.payQty = atPrice(rt.buyQty, rt.payPrice);
+    rt.recvQty = atPrice(rt.buyQty, rt.recvPrice);
+  }
+
   function suggestRoundTripAmounts() {
     const buyC = currenciesById.get(rt.buyId);
     const sellC = currenciesById.get(rt.sellId);
@@ -1794,6 +1916,7 @@
     rt.buyQty = buyQty;
     rt.payQty = payQty;
     rt.recvQty = recvQty;
+    readRoundTripPrices();
   }
 
   function renderRoundTripFeeInputs() {
@@ -1816,9 +1939,9 @@
     if (!buyC || !sellC) return;
     setCalcSelectValue("rt-buy-id", rt.buyId);
     setCalcSelectValue("rt-sell-id", rt.sellId);
-    document.getElementById("rt-buy-qty").value = rt.buyQty >= 1 ? rt.buyQty : "";
-    document.getElementById("rt-pay-qty").value = rt.payQty >= 1 ? rt.payQty : "";
-    document.getElementById("rt-recv-qty").value = rt.recvQty >= 1 ? rt.recvQty : "";
+    ["buy", "pay", "recv"].forEach((k) => {
+      document.getElementById(`rt-${k}-qty`).value = rt[`${k}Qty`] >= 1 ? rt[`${k}Qty`] : "";
+    });
     document.getElementById("rt-b2-name").textContent = sellC.name;
     document.getElementById("rt-s2-name").textContent = buyC.name;
     renderRoundTripFeeInputs();
@@ -1826,11 +1949,10 @@
   }
 
   let rtSwapSnap = null;
-  let rtScaleAnchor = null;
 
   function swapRoundTrip(updateShared = true) {
-    rtScaleAnchor = null;
-    const keyNow = `${rt.buyId}|${rt.sellId}|${rt.buyQty}|${rt.payQty}|${rt.recvQty}`;
+    const swapKey = () => [rt.buyId, rt.sellId, rt.buyQty, rt.payQty, rt.recvQty, rt.payPrice, rt.recvPrice].join("|");
+    const keyNow = swapKey();
     if (rtSwapSnap && rtSwapSnap.afterKey === keyNow) {
       rt = { ...rtSwapSnap.before };
       rtSwapSnap = null;
@@ -1844,10 +1966,8 @@
       rt.payQty = Math.max(1, oldBuy || 1);
       const spreadRatio = oldPay > 0 && oldRecv > 0 ? oldRecv / oldPay : 1.04;
       rt.recvQty = Math.max(1, Math.round(rt.payQty * spreadRatio));
-      rtSwapSnap = {
-        before,
-        afterKey: `${rt.buyId}|${rt.sellId}|${rt.buyQty}|${rt.payQty}|${rt.recvQty}`,
-      };
+      readRoundTripPrices();
+      rtSwapSnap = { before, afterKey: swapKey() };
     }
     if (updateShared) setActivePair(rt.buyId, rt.sellId);
     renderRoundTripInputs();
@@ -1929,21 +2049,18 @@
 
     const gold1 = Math.max(0, rt.buyQty) * feeBuy;
     const gold2 = Math.max(0, rt.recvQty) * feeSell;
-    const refRate = getRefRate(rt.buyId, rt.sellId);
+    const [pricier, cheaper] = byValue(rt.buyId, rt.sellId);
+    const refRate = getRefRate(pricier.id, cheaper.id);
 
-    const setMeta = (idx, qSellSide, gold, ver) => {
+    const setMeta = (idx, gold, ver) => {
       const el = document.getElementById(`rt-meta-${idx}`);
       if (!el) return;
-      const parts = [];
-      if (rt.buyQty >= 1 && qSellSide >= 1) {
-        parts.push(`1 ${buyC.short} = ${fmtNum(qSellSide / rt.buyQty, 2)} ${sellC.short}`);
-      }
-      if (refRate) parts.push(`24h ≈ ${fmtNum(refRate, 2)}`);
-      parts.push(fmtGold(gold, ver));
-      el.textContent = parts.join(" · ");
+      el.textContent = [refRate ? `24h ≈ ${fmtNum(refRate, 2)}` : "", fmtGold(gold, ver)].filter(Boolean).join(" · ");
     };
-    setMeta(0, rt.payQty, gold1, buyVer);
-    setMeta(1, rt.recvQty, gold2, sellVer);
+    setMeta(0, gold1, buyVer);
+    setMeta(1, gold2, sellVer);
+    renderRatioRow("rt1", rt.buyId, rt.sellId, rt.buyQty, rt.payQty, rt.payPrice);
+    renderRatioRow("rt2", rt.buyId, rt.sellId, rt.buyQty, rt.recvQty, rt.recvPrice);
 
     if (!(rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1)) {
       [0, 1].forEach((i) => document.getElementById(`rt-prob-${i}`)?.classList.add("hidden"));
@@ -2029,55 +2146,46 @@
     $("rt-sell-id").addEventListener("change", (e) => changePair("sellId", e.target.value));
     $("rt-swap").addEventListener("click", () => swapRoundTrip(true));
 
-    // Anchor the starting ratio on focus so multi-digit edits (e.g. 10 -> 1 -> 15) never accumulate rounding drift
-    $("rt-buy-qty").addEventListener("focus", () => {
-      if (rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1) {
-        rtScaleAnchor = { buyQty: rt.buyQty, payQty: rt.payQty, recvQty: rt.recvQty };
-      }
-    });
-    $("rt-buy-qty").addEventListener("input", (e) => {
-      const newBuy = Math.floor(parseFloat(e.target.value) || 0);
-      const anchor =
-        rtScaleAnchor ||
-        (rt.buyQty >= 1 && rt.payQty >= 1 && rt.recvQty >= 1
-          ? { buyQty: rt.buyQty, payQty: rt.payQty, recvQty: rt.recvQty }
-          : null);
-      if (anchor && newBuy >= 1) {
-        rt.payQty = Math.max(1, Math.ceil((newBuy * anchor.payQty - 1e-9) / anchor.buyQty));
-        rt.recvQty = Math.max(1, Math.floor((newBuy * anchor.recvQty + 1e-9) / anchor.buyQty));
-        $("rt-pay-qty").value = rt.payQty;
-        $("rt-recv-qty").value = rt.recvQty;
-      }
-      rt.buyQty = newBuy;
-      recalcRoundTrip();
-    });
-    $("rt-buy-qty").addEventListener("blur", (e) => {
-      rtScaleAnchor = null;
-      e.target.value = rt.buyQty >= 1 ? String(rt.buyQty) : "";
-    });
+    for (const k of ["buy", "pay", "recv"]) {
+      const field = `${k}Qty`;
+      wireAmount(
+        `rt-${k}-qty`,
+        (amount) => {
+          if (ratioLocked) {
+            resizeRoundTrip(field, amount);
+          } else {
+            rt[field] = amount;
+            readRoundTripPrices();
+          }
+          ["buy", "pay", "recv"].forEach((o) => setInputUnlessTyping(`rt-${o}-qty`, rt[`${o}Qty`]));
+          recalcRoundTrip();
+        },
+        () => rt[field]
+      );
+    }
 
-    $("rt-pay-qty").addEventListener("input", (e) => {
-      rtScaleAnchor = null;
-      rt.payQty = Math.floor(parseFloat(e.target.value) || 0);
-      recalcRoundTrip();
-    });
-    $("rt-pay-qty").addEventListener("blur", (e) => {
-      e.target.value = rt.payQty >= 1 ? String(rt.payQty) : "";
-    });
-
-    $("rt-recv-qty").addEventListener("input", (e) => {
-      rtScaleAnchor = null;
-      rt.recvQty = Math.floor(parseFloat(e.target.value) || 0);
-      recalcRoundTrip();
-    });
-    $("rt-recv-qty").addEventListener("blur", (e) => {
-      e.target.value = rt.recvQty >= 1 ? String(rt.recvQty) : "";
-    });
+    const wireRatio = (key, priceField, qtyField) => {
+      $(`${key}-ratio`).addEventListener("input", (e) => {
+        const v = parseFloat(e.target.value);
+        if (!(v > 0)) return;
+        rt[priceField] = flipPrice(v, rt.buyId, rt.sellId);
+        if (priceField === "payPrice" && rt.payPrice < 1 && rt.payQty >= 1) {
+          // Buying the cheap item: keep what you pay and change how many you get for it.
+          rt.buyQty = Math.max(1, Math.round(rt.payQty / rt.payPrice));
+          rt.recvQty = atPrice(rt.buyQty, rt.recvPrice);
+        } else {
+          rt[qtyField] = atPrice(Math.max(1, rt.buyQty), rt[priceField]);
+        }
+        ["buy", "pay", "recv"].forEach((o) => setInputUnlessTyping(`rt-${o}-qty`, rt[`${o}Qty`]));
+        recalcRoundTrip();
+      });
+      $(`${key}-ratio`).addEventListener("blur", recalcRoundTrip);
+    };
+    wireRatio("rt1", "payPrice", "payQty");
+    wireRatio("rt2", "recvPrice", "recvQty");
 
     const scaleRt = (factor) => {
-      rt.buyQty = Math.max(1, Math.round((rt.buyQty || 1) * factor));
-      rt.payQty = Math.max(1, Math.ceil((rt.payQty || 1) * factor - 1e-9));
-      rt.recvQty = Math.max(1, Math.floor((rt.recvQty || 1) * factor + 1e-9));
+      resizeRoundTrip("buyQty", Math.max(1, Math.round((rt.buyQty || 1) * factor)));
       renderRoundTripInputs();
     };
     $("rt-half").addEventListener("click", () => scaleRt(0.5));
@@ -2110,15 +2218,26 @@
   }
 
   // ---------- Overnight calculator ----------
-  // [pricier, cheaper] of the two items, so prices read "1 Divine = 20 Chaos".
-  // Ties break deterministically by currency ID so swapping never flips which item is "pricier".
-  function ovByValue() {
-    const buy = currenciesById.get(ov.buyId);
-    const sell = currenciesById.get(ov.sellId);
-    const bv = buy?.div_value || 0;
-    const sv = sell?.div_value || 0;
-    if (bv !== sv) return bv > sv ? [buy, sell] : [sell, buy];
-    return (buy?.id || "") <= (sell?.id || "") ? [buy, sell] : [sell, buy];
+  const ovByValue = () => byValue(ov.buyId, ov.sellId);
+
+  /** Takes the price from the amounts. */
+  function readOvernightPrice() {
+    if (ov.buyQty >= 1 && ov.sellQty >= 1) ov.price = ov.sellQty / ov.buyQty;
+  }
+
+  /** Changes one amount ("buyQty" or "sellQty") and moves the other along at the same price. */
+  function resizeOvernight(field, amount) {
+    if (!(amount >= 1) || !(ov.price > 0)) {
+      ov[field] = amount;
+      return;
+    }
+    if (field === "sellQty") {
+      ov.buyQty = matchAmount(amount, ov.price);
+      ov.sellQty = atPrice(ov.buyQty, ov.price);
+    } else {
+      ov.sellQty = matchAmount(amount, 1 / ov.price);
+      ov.buyQty = Math.max(1, Math.round(ov.sellQty / ov.price));
+    }
   }
 
   /** How many of the item you're buying the market normally gives for sellQty. */
@@ -2135,6 +2254,8 @@
 
   /** Sensible starting amounts for a new pair: about 5% better than the normal price. */
   function suggestOvernightAmounts(keepSellQty) {
+    ov.card = null;
+    readOvernightPrice();
     if (!(ov.market > 0)) return;
     const sell = currenciesById.get(ov.sellId);
     if (!keepSellQty) ov.sellQty = Math.max(1, Math.round(1 / (sell.div_value || 1)));
@@ -2145,6 +2266,7 @@
       ov.sellQty = Math.max(1, Math.round((ov.buyQty / ovMarketGives(1)) * 0.95));
     }
     ov.buyQty = Math.max(1, ov.buyQty);
+    readOvernightPrice();
   }
 
   function renderOvernightFeeInputs() {
@@ -2179,13 +2301,17 @@
     const buyingPricier = pricier.id === buy.id;
     const [baseC, quoteC] = buyingPricier ? [buy, sell] : [sell, buy];
     const baseQty = buyingPricier ? ov.buyQty : ov.sellQty;
+    // Same price as the Scout card, just a different size: judge the price from the card's own amounts,
+    // so its rounding doesn't change the odds.
+    const samePrice = ov.card && Math.abs(ov.sellQty / ov.buyQty / (ov.card.sellQty / ov.card.buyQty) - 1) < 1e-9;
+    const priced = samePrice ? ov.card : ov;
     const check =
       priceHistory &&
       Poe2History.checkOrder(priceHistory, {
         baseId: baseC.id,
         quoteId: quoteC.id,
-        baseQty,
-        quoteQty: buyingPricier ? ov.sellQty : ov.buyQty,
+        baseQty: buyingPricier ? priced.buyQty : priced.sellQty,
+        quoteQty: buyingPricier ? priced.sellQty : priced.buyQty,
         minVolume: baseQty,
         direction: buyingPricier ? "buy_dip" : "sell_spike",
         currentPrice: ov.marketManual ? ov.market : undefined,
@@ -2275,7 +2401,7 @@
       verdict = "Only brief spikes got this good; the hourly average never did. Better offers get filled before yours, so treat it as a long shot.";
     } else if (avgPct < 25) {
       cls = "warn";
-      verdict = "The hourly average hasn't got this good much lately. Possible, but don't count on it.";
+      verdict = "The hourly average only got this good now and then. Possible, but don't count on it.";
     } else {
       cls = "pos";
       verdict = "The hourly average has been getting this good regularly. A realistic target.";
@@ -2298,6 +2424,7 @@
       : "The 24h price. Type the game's Market Ratio here for a more exact profit.";
     const resEl = document.getElementById("ov-results");
     document.getElementById("ov-half").disabled = ov.buyQty < 2 || ov.sellQty < 2;
+    renderRatioRow("ov", ov.buyId, ov.sellId, ov.buyQty, ov.sellQty, ov.price);
     const st = computeOvernight();
     if (!st) {
       resEl.innerHTML = `<div class="empty-state">Enter whole amounts for both items, and a normal price.</div>`;
@@ -2339,23 +2466,38 @@
     $("ov-buy-id").addEventListener("change", (e) => changePair("buyId", e.target.value));
     $("ov-sell-id").addEventListener("change", (e) => changePair("sellId", e.target.value));
     $("ov-swap").addEventListener("click", () => swapOvernight(true));
-    $("ov-buy-qty").addEventListener("input", (e) => {
-      ov.buyQty = Math.floor(parseFloat(e.target.value) || 0);
+    for (const k of ["buy", "sell"]) {
+      const field = `${k}Qty`;
+      wireAmount(
+        `ov-${k}-qty`,
+        (amount) => {
+          if (ratioLocked) {
+            resizeOvernight(field, amount);
+          } else {
+            ov[field] = amount;
+            readOvernightPrice();
+          }
+          ["buy", "sell"].forEach((o) => setInputUnlessTyping(`ov-${o}-qty`, ov[`${o}Qty`]));
+          recalcOvernight();
+        },
+        () => ov[field]
+      );
+    }
+    $("ov-ratio").addEventListener("input", (e) => {
+      const v = parseFloat(e.target.value);
+      if (!(v > 0)) return;
+      // Keep the amount of the pricier item and change how many of the cheaper one it's traded for.
+      ov.price = flipPrice(v, ov.buyId, ov.sellId);
+      if (ovByValue()[0].id === ov.buyId) ov.sellQty = atPrice(Math.max(1, ov.buyQty), ov.price);
+      else ov.buyQty = Math.max(1, Math.round(Math.max(1, ov.sellQty) / ov.price));
+      ["buy", "sell"].forEach((o) => setInputUnlessTyping(`ov-${o}-qty`, ov[`${o}Qty`]));
       recalcOvernight();
     });
-    $("ov-buy-qty").addEventListener("blur", (e) => {
-      e.target.value = ov.buyQty >= 1 ? String(ov.buyQty) : "";
-    });
-    $("ov-sell-qty").addEventListener("input", (e) => {
-      ov.sellQty = Math.floor(parseFloat(e.target.value) || 0);
-      recalcOvernight();
-    });
-    $("ov-sell-qty").addEventListener("blur", (e) => {
-      e.target.value = ov.sellQty >= 1 ? String(ov.sellQty) : "";
-    });
+    $("ov-ratio").addEventListener("blur", recalcOvernight);
+    // Scale the pricier item: it has the fewest whole numbers to choose from.
     const scaleOv = (factor) => {
-      ov.buyQty = Math.max(1, Math.floor((ov.buyQty || 1) * factor + 1e-9));
-      ov.sellQty = Math.max(1, Math.ceil((ov.sellQty || 1) * factor - 1e-9));
+      const field = ovByValue()[0].id === ov.buyId ? "buyQty" : "sellQty";
+      resizeOvernight(field, Math.max(1, Math.floor((ov[field] || 1) * factor)));
       renderOvernightInputs();
     };
     $("ov-half").addEventListener("click", () => scaleOv(0.5));
@@ -2393,6 +2535,8 @@
   function swapOvernight(updateShared = true) {
     [ov.buyId, ov.sellId] = [ov.sellId, ov.buyId];
     [ov.buyQty, ov.sellQty] = [ov.sellQty, ov.buyQty];
+    ov.price = 1 / ov.price;
+    if (ov.card) ov.card = { buyQty: ov.card.sellQty, sellQty: ov.card.buyQty };
     if (updateShared) setActivePair(ov.buyId, ov.sellId);
     renderOvernightInputs();
   }
@@ -2979,6 +3123,7 @@
     wireCalcCurrencyPickers();
     wireRoundTrip();
     wireOvernight();
+    wireRatioLocks();
     wireLoop();
   }
 

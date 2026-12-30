@@ -1552,6 +1552,24 @@ input:focus, select:focus {
   }
 }
 
+.ratio-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13.5px;
+}
+
+.ratio-row input { width: 92px; }
+
+.ratio-lock { margin-left: auto; }
+.ratio-lock.active { color: var(--gold); }
+
+.ratio-note { margin-bottom: 10px; }
+.loop-step .ratio-note { margin-bottom: 0; }
+.ratio-note:empty { margin-top: 0; }
+
 .ov-market {
   display: flex;
   flex-wrap: wrap;
