@@ -12,7 +12,7 @@
     !document.getElementById("rt-buy-id") ||
     !document.getElementById("calc-picker-menu")
   ) {
-    const reloadKey = `${STORAGE_PREFIX}html_sync_v16`;
+    const reloadKey = `${STORAGE_PREFIX}html_sync_v17`;
     try {
       if (!sessionStorage.getItem(reloadKey)) {
         sessionStorage.setItem(reloadKey, "1");
@@ -1228,7 +1228,7 @@
     const out = [];
     if (item.mode === "short_term") {
       const rCls = item.risk === "Low" ? "badge-green" : item.risk === "Med" ? "badge-amber" : "badge-red";
-      out.push(`<span class="badge ${rCls}">${item.risk} Vol</span>`);
+      out.push(`<span class="badge ${rCls}">${item.risk} Volatility</span>`);
       const gLbl = gm.goldPerDiv <= 6000 ? "Great" : gm.goldPerDiv <= 20000 ? "OK" : "Heavy";
       const gCls = gLbl === "Great" ? "badge-green" : gLbl === "OK" ? "badge-gold" : "badge-amber";
       out.push(`<span class="badge ${gCls}">Gold: ${gLbl}</span>`);
