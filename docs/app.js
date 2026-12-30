@@ -26,6 +26,8 @@
   const DATA_URL = IS_TEST ? "../data/opportunities.json" : "./data/opportunities.json";
   const HISTORY_URL = IS_TEST ? "../data/history.json" : "./data/history.json";
 
+  const LEAGUE_URL = IS_TEST ? "../data/league/" : "./data/league/";
+
   const STORAGE_SETTINGS = `${STORAGE_PREFIX}settings_v1`;
   const STORAGE_FEES = `${STORAGE_PREFIX}custom_fees_v1`;
 
@@ -965,6 +967,9 @@
         openItemInCalculator(items[idx]);
       });
     });
+    listEl.querySelectorAll("[data-open-history]").forEach((btn) => {
+      btn.addEventListener("click", () => openHistory(items[Number(btn.getAttribute("data-open-history"))]));
+    });
   }
 
   function renderLoopCard(item, idx, gm) {
@@ -1066,6 +1071,7 @@
         </details>
         <div class="card-actions">
           <button type="button" class="btn-primary" data-open-calc="${idx}">Verify Live in Loop Calc →</button>
+          <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
         </div>
       </article>`;
   }
@@ -1144,6 +1150,7 @@
           ${sparkHtml}
           <div class="card-actions">
             <button type="button" class="btn-primary" data-open-calc="${idx}">Check Live Spread →</button>
+            <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
           </div>
         </article>`;
     }
@@ -1187,6 +1194,7 @@
           ${sparkHtml}
           <div class="card-actions">
             <button type="button" class="btn-primary" data-open-calc="${idx}">Open in Calculator</button>
+            <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
           </div>
         </article>`;
     }
@@ -1235,6 +1243,7 @@
         ${sparkHtml}
         <div class="card-actions">
           <button type="button" class="btn-primary" data-open-calc="${idx}">Open in Calculator</button>
+          <button type="button" class="btn-secondary" data-open-history="${idx}">History</button>
         </div>
       </article>`;
   }
@@ -3052,6 +3061,267 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
+  // =========================================================================
+  // HISTORY SCREEN: opened from a trade card, one pair at a time
+  // =========================================================================
+  const hist = { pairs: [], idx: 0, range: "league", data: null, status: "idle", seq: 0 };
+  const HIST_RANGES = { day: "24 hours", week: "7 days", league: "League" };
+
+  function openHistory(item) {
+    if (item.mode === "loops") {
+      const cs = item.currencies.map((c) => c.id);
+      hist.pairs = cs.map((id, i) => byValue(id, cs[(i + 1) % cs.length]));
+    } else {
+      hist.pairs = [[currenciesById.get(item.base.id) || item.base, currenciesById.get(item.quote.id) || item.quote]];
+    }
+    hist.idx = 0;
+    document.getElementById("history-modal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    loadHistoryPair();
+  }
+
+  function closeHistory() {
+    hist.seq++;
+    document.getElementById("history-modal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+
+  async function loadHistoryPair() {
+    const seq = ++hist.seq;
+    const [base, quote] = hist.pairs[hist.idx];
+    const [a, b] = base.id <= quote.id ? [base, quote] : [quote, base];
+    hist.status = "loading";
+    hist.data = null;
+    renderHistory();
+    try {
+      const resp = await fetch(`${LEAGUE_URL}${a.slug}_${b.slug}.json?t=${marketData.latest_hour_ts}`);
+      if (!resp.ok && resp.status !== 404) throw new Error(`HTTP ${resp.status}`);
+      const data = resp.ok ? Poe2League.analyze(await resp.json(), base.id) : null;
+      if (seq !== hist.seq) return;
+      hist.data = data;
+      hist.status = "ready";
+    } catch {
+      if (seq !== hist.seq) return;
+      hist.status = "error";
+    }
+    renderHistory();
+  }
+
+  const histDate = (t, withTime) =>
+    new Date(t * 1000).toLocaleString("en-GB", {
+      weekday: withTime ? "short" : undefined,
+      day: "numeric",
+      month: "short",
+      ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+    });
+  const signedPct = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${fmtNum(Math.abs(x), 1)}%`;
+
+  function renderHistory() {
+    const [base, quote] = hist.pairs[hist.idx];
+    document.getElementById("history-title").textContent = `${base.name} / ${quote.name}`;
+    const body = document.getElementById("history-body");
+    const legs =
+      hist.pairs.length > 1
+        ? `<div class="mini-pills hist-legs">${hist.pairs
+            .map(([b, q], i) => `<button type="button" class="mini-pill ${i === hist.idx ? "active" : ""}" data-hist-leg="${i}">${esc(b.short)} / ${esc(q.short)}</button>`)
+            .join("")}</div>`
+        : "";
+    const d = hist.data;
+    if (!d) {
+      const msg =
+        hist.status === "loading"
+          ? "Loading price history…"
+          : hist.status === "error"
+          ? "Couldn't load the price history. Check your connection and try again."
+          : "Not enough trades of this pair yet to show a history.";
+      body.innerHTML = `${legs}<div class="empty-state">${msg}</div>`;
+    } else {
+      body.innerHTML = `${legs}${renderHistoryBody(d, base, quote)}`;
+      drawHistoryChart();
+    }
+  }
+
+  function renderHistoryBody(d, base, quote) {
+    const price = (p) => `${fmtNum(p, 2)} ${esc(quote.short)}`;
+    const rank = (s) => (s.cheaperThanPct >= 50 ? `Cheaper than ${s.cheaperThanPct}%` : `Pricier than ${100 - s.cheaperThanPct}%`);
+    const point = (p, away) =>
+      `<strong>${fmtNum(p.price, 2)}</strong><small>${histDate(p.t)}${away ? ` · now ${signedPct((d.now.price / p.price - 1) * 100)}` : ""}</small>`;
+    const move = (m) => (m ? `<strong>${signedPct(m.pct)}</strong><small>${histDate(m.t)}</small>` : "—");
+    const row = (label, f) => `<tr><th scope="row">${label}</th><td>${f(d.last7d)}</td><td>${f(d.league)}</td></tr>`;
+
+    const lines = [];
+    if (d.average) {
+      const dir = d.average.changePct > 1 ? "rising" : d.average.changePct < -1 ? "falling" : "flat";
+      lines.push(["7-day average", `${price(d.average.price)}, ${dir}`, `now ${signedPct(d.average.nowPct)}`]);
+    }
+    const level = (l) => (l ? [price(l.price), `turned around here ${l.times}×`] : ["None found", "last 14 days"]);
+    lines.push(["Floor", ...level(d.levels.floor)], ["Ceiling", ...level(d.levels.ceiling)]);
+
+    return `
+      <div class="hist-now">
+        <span>1 ${esc(base.short)} = <strong>${price(d.now.price)}</strong></span>
+        <span>${rank(d.league)} of the league</span>
+      </div>
+      <div class="mini-pills hist-ranges">
+        ${Object.entries(HIST_RANGES)
+          .map(([k, label]) => `<button type="button" class="mini-pill ${k === hist.range ? "active" : ""}" data-hist-range="${k}">${label}</button>`)
+          .join("")}
+      </div>
+      <div class="hist-readout" id="hist-readout" aria-live="off"></div>
+      <div class="hist-chart" id="hist-chart"></div>
+      <table class="hist-table">
+        <thead><tr><td></td><th scope="col">7 days</th><th scope="col">League</th></tr></thead>
+        <tbody>
+          ${row("High", (s) => point(s.high, true))}
+          ${row("Low", (s) => point(s.low, true))}
+          ${row("Price now", (s) => `<strong>${rank(s)}</strong><small>of the time</small>`)}
+          ${row("Biggest rise in 24h", (s) => move(s.rise))}
+          ${row("Biggest drop in 24h", (s) => move(s.drop))}
+        </tbody>
+      </table>
+      <dl class="hist-lines">${lines.map(([k, v, note]) => `<div><dt>${k}</dt><dd><strong>${v}</strong> <small>${note}</small></dd></div>`).join("")}</dl>
+      <div class="hit-note">Highs and lows are 4-hour averages, so one silly trade can't set a record. Old prices can stay gone: a league low is no promise that it goes back up.${
+        d.complete ? "" : ` The older days are still being collected: this goes back to ${histDate(d.blocks[0].t)}.`
+      }</div>`;
+  }
+
+  /** Price line with the 7-day average, record markers and floor/ceiling; volume bars share the time axis. */
+  function drawHistoryChart() {
+    const box = document.getElementById("hist-chart");
+    const d = hist.data;
+    if (!box || !d) return;
+    const [base, quote] = hist.pairs[hist.idx];
+    const isDay = hist.range === "day";
+    const pts = isDay ? d.hourly : hist.range === "week" ? d.week : d.blocks;
+    const readout = document.getElementById("hist-readout");
+    if (pts.length < 2) {
+      box.innerHTML = `<div class="empty-state">Too few trades in this period.</div>`;
+      readout.textContent = "";
+      return;
+    }
+    const avg = isDay ? [] : d.avgWeek.filter((a) => a && a.t >= pts[0].t);
+    const levels = isDay ? [] : [["Floor", d.levels.floor], ["Ceiling", d.levels.ceiling]].filter(([, l]) => l);
+    const summary = isDay ? null : hist.range === "week" ? d.last7d : d.league;
+
+    const W = Math.max(260, box.clientWidth);
+    const L = 44;
+    const R = W - 8;
+    const TOP = 18;
+    const BOTTOM = 172;
+    const VTOP = 196;
+    const VBOTTOM = 232;
+    const all = [...pts, ...avg].map((p) => p.price);
+    let lo = Math.min(...all);
+    let hi = Math.max(...all);
+    const shown = levels.filter(([, l]) => l.price >= lo * 0.97 && l.price <= hi * 1.03);
+    const pad = (hi - lo || hi * 0.02) * 0.08;
+    lo -= pad * 2.5; // room for the "Low" label above the dates
+    hi += pad;
+    const t0 = pts[0].t;
+    const t1 = pts[pts.length - 1].t;
+    const x = (t) => L + ((t - t0) / (t1 - t0)) * (R - L);
+    const y = (p) => BOTTOM - ((p - lo) / (hi - lo)) * (BOTTOM - TOP);
+    const path = (ps) => ps.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.price).toFixed(1)}`).join("");
+
+    // Round price steps
+    const raw = (hi - lo) / 3;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((m) => m >= raw);
+    let grid = "";
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      grid += `<line class="hc-grid" x1="${L}" x2="${R}" y1="${y(p)}" y2="${y(p)}"/><text x="${L - 6}" y="${y(p) + 4}" text-anchor="end">${fmtNum(p, step < 0.1 ? 3 : step < 1 ? 2 : 1)}</text>`;
+    }
+    // Dates: local midnights, or every 6 hours for the last day
+    const tick = new Date(t0 * 1000);
+    tick.setMinutes(0, 0, 0);
+    if (!isDay) tick.setHours(0);
+    const everyDays = Math.max(1, Math.ceil((t1 - t0) / 86400 / 6));
+    let ticks = "";
+    for (let guard = 0; tick.getTime() / 1000 <= t1 && guard < 400; guard++) {
+      const t = tick.getTime() / 1000;
+      const px = x(t);
+      if (t >= t0 && px > L + 14 && px < R - 14 && (!isDay || tick.getHours() % 6 === 0)) {
+        const label = isDay
+          ? tick.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+          : hist.range === "week"
+          ? tick.toLocaleDateString("en-GB", { weekday: "short" })
+          : histDate(t);
+        ticks += `<line class="hc-grid" x1="${px}" x2="${px}" y1="${BOTTOM}" y2="${BOTTOM + 4}"/><text x="${px}" y="${BOTTOM + 16}" text-anchor="middle">${label}</text>`;
+      }
+      if (isDay) tick.setHours(tick.getHours() + 1);
+      else tick.setDate(tick.getDate() + (hist.range === "week" ? 1 : everyDays));
+    }
+    const maxVol = Math.max(...pts.map((p) => p.vol));
+    const barW = Math.max(1, Math.min(10, (R - L) / pts.length - 1));
+    const bars = pts
+      .map((p) => {
+        const h = Math.max(1, (p.vol / maxVol) * (VBOTTOM - VTOP));
+        return `<rect x="${(x(p.t) - barW / 2).toFixed(1)}" y="${(VBOTTOM - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}"/>`;
+      })
+      .join("");
+    const mark = (p, name, up) => {
+      const px = x(p.t);
+      const anchor = px < L + 50 ? "start" : px > R - 50 ? "end" : "middle";
+      return `<circle class="hc-mark" cx="${px}" cy="${y(p.price)}" r="4.5"/><text class="hc-label" x="${px}" y="${y(p.price) + (up ? -9 : 17)}" text-anchor="${anchor}">${name} ${fmtNum(p.price, 2)}</text>`;
+    };
+
+    box.innerHTML = `
+      <svg width="${W}" height="236" viewBox="0 0 ${W} 236" role="img" aria-label="Price of 1 ${esc(base.name)} in ${esc(quote.name)}, ${HIST_RANGES[hist.range]}">
+        ${grid}${ticks}
+        ${shown.map(([name, l]) => `<line class="hc-level" x1="${L}" x2="${R}" y1="${y(l.price)}" y2="${y(l.price)}"/><text x="${L + 4}" y="${y(l.price) - 4}">${name}</text>`).join("")}
+        ${avg.length > 1 ? `<path class="hc-avg" d="${path(avg)}"/>` : ""}
+        <path class="hc-price" d="${path(pts)}"/>
+        ${summary ? mark(summary.high, "High", true) + mark(summary.low, "Low", false) : ""}
+        <text x="${L - 12}" y="${VBOTTOM}" text-anchor="end">Sold</text>
+        <g class="hc-vol">${bars}</g>
+        <g id="hc-cursor" class="hidden"><line class="hc-cross" y1="${TOP - 8}" y2="${VBOTTOM}"/><circle class="hc-mark" r="4.5"/></g>
+      </svg>
+      ${avg.length > 1 ? `<div class="hist-legend"><span><i class="lg-price"></i>Price</span><span><i class="lg-avg"></i>7-day average</span></div>` : ""}`;
+
+    const idle = "Touch the graph to see a moment";
+    readout.textContent = idle;
+    const svg = box.querySelector("svg");
+    const cursor = box.querySelector("#hc-cursor");
+    const show = (e) => {
+      const px = ((e.clientX - svg.getBoundingClientRect().left) / svg.clientWidth) * W;
+      const p = pts.reduce((best, q) => (Math.abs(x(q.t) - px) < Math.abs(x(best.t) - px) ? q : best));
+      cursor.classList.remove("hidden");
+      cursor.querySelector("line").setAttribute("x1", x(p.t));
+      cursor.querySelector("line").setAttribute("x2", x(p.t));
+      cursor.querySelector("circle").setAttribute("cx", x(p.t));
+      cursor.querySelector("circle").setAttribute("cy", y(p.price));
+      readout.innerHTML = `${histDate(p.t, true)} · <strong>${fmtNum(p.price, 2)} ${esc(quote.short)}</strong> · ${fmtNum(p.vol, 0)} ${esc(base.short)} sold`;
+    };
+    svg.addEventListener("pointerdown", show);
+    svg.addEventListener("pointermove", show);
+    svg.addEventListener("pointerleave", (e) => {
+      if (e.pointerType !== "mouse") return;
+      cursor.classList.add("hidden");
+      readout.textContent = idle;
+    });
+  }
+
+  function wireHistory() {
+    document.getElementById("btn-close-history").addEventListener("click", closeHistory);
+    document.getElementById("history-backdrop").addEventListener("click", closeHistory);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeHistory();
+    });
+    window.addEventListener("resize", drawHistoryChart);
+    document.getElementById("history-body").addEventListener("click", (e) => {
+      const leg = e.target.closest("[data-hist-leg]");
+      const range = e.target.closest("[data-hist-range]");
+      if (leg) {
+        hist.idx = Number(leg.dataset.histLeg);
+        loadHistoryPair();
+      } else if (range) {
+        hist.range = range.dataset.histRange;
+        document.querySelectorAll("[data-hist-range]").forEach((b) => b.classList.toggle("active", b === range));
+        drawHistoryChart();
+      }
+    });
+  }
+
   function openSettings() {
     document.getElementById("set-gold-budget").value = settings.goldBudget;
     document.getElementById("set-div-budget").value = settings.divBudget;
@@ -3113,6 +3383,7 @@
 
     document.getElementById("btn-refresh").addEventListener("click", () => loadMarketData(true));
     document.getElementById("btn-settings").addEventListener("click", openSettings);
+    wireHistory();
     document.getElementById("btn-close-settings").addEventListener("click", closeSettings);
     document.getElementById("modal-backdrop").addEventListener("click", closeSettings);
     document.getElementById("btn-save-settings").addEventListener("click", () => {

@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.league_archive import MAX_BACKFILL_HOURS, update_archive
 from scripts.scoring import IDX_TS, normalize_market_row, score_all_modes
 
 GGG_ENDPOINT = "https://web.poecdn.com/api/currency-exchange/poe2/{ts}"
@@ -167,6 +168,7 @@ def run_pipeline(
     request_delay: float = 0.12,
     categories: list[str] | None = None,
     skip_if_current: bool = False,
+    archive_hours: int = MAX_BACKFILL_HOURS,
 ) -> dict[str, Any] | None:
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     active_league = league or catalog["default_league"]
@@ -282,6 +284,17 @@ def run_pipeline(
         f"loops={opps['counts']['loops']}, "
         f"has_new_hour={has_new_hour}, "
         f"rates: 1 Div = {opps['rates']['chaos_per_div']}c / {opps['rates']['ex_per_div']}ex)"
+    )
+    update_archive(
+        active_league,
+        pairs_map,
+        active_catalog,
+        output_dir,
+        http_get_json,
+        GGG_ENDPOINT,
+        remote_history_url.rsplit("/", 1)[0] + "/league.json" if remote_history_url else None,
+        max_hours=archive_hours,
+        delay=request_delay,
     )
     write_github_output("changed", "true" if (has_new_hour or not skip_if_current) else "false")
     return opps
