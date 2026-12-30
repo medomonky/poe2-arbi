@@ -313,6 +313,24 @@ def _rolling_prior_median(rows: list[list[float | int]], end_idx: int, lookback_
     return statistics.median(prior)
 
 
+def average_price_swing(rows: list[list[float | int]], window: int = 4) -> tuple[float, float]:
+    """
+    (swing, drift) of the hourly AVERAGE price over rolling windows of a few hours, as log ratios:
+      swing  typical distance between the lowest and highest hourly average
+      drift  typical one-way move from the first hour to the last
+    Uses averages on purpose: the feed's lowest/highest prices are single trades, often one player
+    swapping one item at a silly price, so the gap between them is not a spread anyone can trade.
+    """
+    logs = [math.log(r[IDX_VWAP]) for r in rows if r[IDX_VWAP] > 0]
+    spans = [logs[i:i + window] for i in range(len(logs) - window + 1)]
+    if not spans:
+        return 0.0, 0.0
+    return (
+        statistics.median(max(w) - min(w) for w in spans),
+        statistics.median(abs(w[-1] - w[0]) for w in spans),
+    )
+
+
 def _partition_windows(
     rows: list[list[float | int]], window_hours: int, latest_ts: int
 ) -> list[list[list[float | int]]]:
@@ -415,19 +433,13 @@ def score_all_modes(
         div_val_quote = div_values.get(quote_id, 0.0)
         hourly_vol_div = med_vol_base * div_val_base if div_val_base > 0 else (med_vol_quote * div_val_quote)
 
-        # Log-space range, drift, volatility, and 24h trend
-        log_ranges = [
-            math.log(r[IDX_PMAX] / r[IDX_PMIN])
-            for r in rows_24h
-            if r[IDX_PMIN] > 0 and r[IDX_PMAX] >= r[IDX_PMIN]
-        ]
+        # Swing, drift, volatility, and 24h trend, all from hourly averages
         log_returns = [
             math.log(rows_24h[i][IDX_VWAP] / rows_24h[i - 1][IDX_VWAP])
             for i in range(1, len(rows_24h))
             if rows_24h[i][IDX_VWAP] > 0 and rows_24h[i - 1][IDX_VWAP] > 0
         ]
-        med_log_range = statistics.median(log_ranges) if log_ranges else 0.0
-        med_abs_drift = statistics.median(abs(x) for x in log_returns) if log_returns else 0.0
+        log_swing, log_drift = average_price_swing(rows_24h)
         vol_std = statistics.pstdev(log_returns) if len(log_returns) >= 2 else 0.0
         trend_24h_pct = (
             ((rows_24h[-1][IDX_VWAP] / rows_24h[0][IDX_VWAP]) - 1.0) * 100.0
@@ -527,14 +539,18 @@ def score_all_modes(
         # No fake expected profit — rank by liquidity, bounce-to-drift, stability, Gold efficiency
         # =====================================================================
         if len(rows_24h) >= 16 and hourly_vol_div >= 15.0:
-            bounce_ratio = med_log_range / max(med_abs_drift, 0.004)
-            range_pct = (math.exp(med_log_range) - 1.0) * 100.0
-            drift_pct = (math.exp(med_abs_drift) - 1.0) * 100.0
+            bounce_ratio = log_swing / max(log_drift, 0.004)
+            range_pct = (math.exp(log_swing) - 1.0) * 100.0
+            drift_pct = (math.exp(log_drift) - 1.0) * 100.0
+            # Orders are whole items. If one step of the price is bigger than the whole swing even in a
+            # 10 Div order (e.g. 4 vs 5 Div each), there is no realistic flip, so push the pair down.
+            step_pct = 100.0 * div_val_quote / 10.0 if div_val_quote > 0 else tick_pct_stack
+            step_factor = min(1.0, range_pct / step_pct) if step_pct > 0 else 1.0
             # Penalize huge Gold-per-Div breakdown costs gently, reward liquidity + bounce
             gold_factor = 1.0 / (1.0 + roundtrip_gold_per_div / 15000.0)
             stability_factor = 1.0 / (1.0 + vol_std * 10.0)
             liq_factor = math.log1p(hourly_vol_div)
-            st_score = liq_factor * min(bounce_ratio, 12.0) * gold_factor * stability_factor * (len(rows_24h) / 24.0)
+            st_score = liq_factor * min(bounce_ratio, 12.0) * gold_factor * stability_factor * step_factor * (len(rows_24h) / 24.0)
 
             risk_label = "Low" if vol_std < 0.025 else ("Med" if vol_std < 0.06 else "High")
             short_term.append({

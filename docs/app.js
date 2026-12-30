@@ -1132,8 +1132,8 @@
           ${headerHtml}
           <div class="metrics">
             <div class="metric">
-              <span class="metric-lbl">Typical Hourly Range</span>
-              <span class="metric-val pos">±${fmtNum(item.typical_range_pct / 2, 1)}% (${fmtNum(item.typical_range_pct, 1)}%)</span>
+              <span class="metric-lbl">Average Price Swing (4h)</span>
+              <span class="metric-val pos">${fmtNum(item.typical_range_pct, 1)}%</span>
             </div>
             <div class="metric">
               <span class="metric-lbl">Bounce / Drift Ratio</span>
@@ -1731,16 +1731,11 @@
         recvQty: item.sell_qty_quote,
       };
     } else {
-      const qty = Math.max(1, item.suggested_base_qty || 1);
-      const half = Math.max(0.015, (item.typical_range_pct || 4) / 200);
-      const pay = Math.max(1, Math.floor(qty * item.latest_vwap * (1 - half)));
-      const recv = Math.max(pay + 1, Math.ceil(qty * item.latest_vwap * (1 + half)));
+      const half = Math.max(0.015, (item.typical_range_pct || 0) / 200);
       rt = {
         buyId: item.base.id,
         sellId: item.quote.id,
-        buyQty: qty,
-        payQty: pay,
-        recvQty: recv,
+        ...fitRoundTrip(item.base.id, item.latest_vwap, half, Math.floor(item.hourly_vol_base * 0.05)),
       };
     }
     readRoundTripPrices();
@@ -1882,6 +1877,27 @@
   }
 
   // ---------- Round-Trip calculator (2 chained Buying / Selling cards) ----------
+  /**
+   * Whole amounts for buying at `half` below `price` and selling back at `half` above it.
+   * Starts at about 1 Div. Whole items can make a small order's profit look far too big (4 -> 5 Div is
+   * +25%), so it grows the order, within the budget, until the spread is close to the one asked for.
+   */
+  function fitRoundTrip(buyId, price, half, maxQty = Infinity) {
+    const div = currenciesById.get(buyId)?.div_value || 1;
+    const first = Math.max(1, Math.round(1 / div));
+    const last = Math.min(Math.max(first, Math.min(Math.floor(settings.divBudget / div), maxQty)), first + 5000);
+    const wanted = (2 * half) / (1 - half);
+    let best = null;
+    for (let buyQty = first; buyQty <= last; buyQty++) {
+      const payQty = Math.max(1, Math.floor(buyQty * price * (1 - half) + 1e-9));
+      const recvQty = Math.max(payQty + 1, Math.ceil(buyQty * price * (1 + half) - 1e-9));
+      const spread = recvQty / payQty - 1;
+      if (!best || spread < best.spread - 1e-9) best = { buyQty, payQty, recvQty, spread };
+      if (spread <= wanted * 1.5) break;
+    }
+    return { buyQty: best.buyQty, payQty: best.payQty, recvQty: best.recvQty, guess: true };
+  }
+
   /** Takes the prices from the amounts. */
   function readRoundTripPrices() {
     if (rt.buyQty >= 1 && rt.payQty >= 1) rt.payPrice = rt.payQty / rt.buyQty;
@@ -1909,13 +1925,7 @@
     const sellC = currenciesById.get(rt.sellId);
     if (!buyC || !sellC) return;
     const rate = getRefRate(rt.buyId, rt.sellId) || 1;
-    const buyQty = Math.max(1, Math.round(1 / (buyC.div_value || 1)));
-    const mid = buyQty * rate;
-    const payQty = Math.max(1, Math.floor(mid * 0.97));
-    const recvQty = Math.max(payQty + 1, Math.ceil(mid * 1.03));
-    rt.buyQty = buyQty;
-    rt.payQty = payQty;
-    rt.recvQty = recvQty;
+    Object.assign(rt, fitRoundTrip(rt.buyId, rate, 0.03));
     readRoundTripPrices();
   }
 
@@ -2117,7 +2127,11 @@
 
     const profitSign = profitSellUnit > 0 ? "+" : profitSellUnit < 0 ? "-" : "";
     const pctSign = profitSellUnit > 0 ? "+" : "";
+    const guessNote = rt.guess
+      ? `<div class="hit-note rt-guess">These prices are a starting guess from hourly averages, in whole items. Type the game's current prices into the two ratio boxes before you trust the profit.</div>`
+      : "";
     resEl.innerHTML = `
+      ${guessNote}
       <div class="metrics">
         <div class="metric">
           <span class="metric-lbl">Profit (${fmtNum(rt.payQty, 0)} → ${fmtNum(rt.recvQty, 0)} ${esc(sellC.short)})</span>
@@ -2151,6 +2165,7 @@
       wireAmount(
         `rt-${k}-qty`,
         (amount) => {
+          if (!ratioLocked) rt.guess = false;
           if (ratioLocked) {
             resizeRoundTrip(field, amount);
           } else {
@@ -2169,6 +2184,7 @@
         const v = parseFloat(e.target.value);
         if (!(v > 0)) return;
         rt[priceField] = flipPrice(v, rt.buyId, rt.sellId);
+        rt.guess = false;
         if (priceField === "payPrice" && rt.payPrice < 1 && rt.payQty >= 1) {
           // Buying the cheap item: keep what you pay and change how many you get for it.
           rt.buyQty = Math.max(1, Math.round(rt.payQty / rt.payPrice));

@@ -1570,6 +1570,8 @@ input:focus, select:focus {
 .loop-step .ratio-note { margin-bottom: 0; }
 .ratio-note:empty { margin-top: 0; }
 
+.rt-guess { margin: 0 0 10px; }
+
 .ov-market {
   display: flex;
   flex-wrap: wrap;

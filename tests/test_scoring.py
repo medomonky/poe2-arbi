@@ -1,3 +1,4 @@
+import math
 import unittest
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.scoring import (
+    average_price_swing,
     CHAOS_ID,
     DIVINE_ID,
     EXALTED_ID,
@@ -140,6 +142,14 @@ class TestScoring(unittest.TestCase):
         self.assertTrue(trade_up and breakdown)
         self.assertEqual(trade_up[0]["gold_risked_per_night"], 800)
         self.assertGreater(breakdown[0]["gold_risked_per_night"], 40000)
+
+    def test_price_swing_ignores_single_silly_trades(self):
+        # Averages bounce between 4.0 and 4.1 while one trade an hour goes for 1 and another for 9.
+        rows = [[1000 * 3600 + h * 3600, 4.1 if h % 2 else 4.0, 1.0, 9.0, 5000, 20000, 0, 0, 0, 0] for h in range(24)]
+        swing, drift = average_price_swing(rows)
+        self.assertAlmostEqual(math.exp(swing) - 1, 0.025, places=6)
+        self.assertAlmostEqual(math.exp(drift) - 1, 0.025, places=6)
+        self.assertEqual(average_price_swing(rows[:2]), (0.0, 0.0))
 
     def test_three_hop_loops_detection_and_deduplication(self):
         catalog = {
