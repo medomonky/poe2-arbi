@@ -348,7 +348,163 @@ const Poe2History = (() => {
     };
   }
 
-  return { checkOrder, checkRoundTrip, checkLoop };
+  function findRowAtOffset(rows, latestTs, offsetHours) {
+    if (!rows.length) return null;
+    const target = latestTs - offsetHours * HOUR;
+    const tol = offsetHours >= 4 ? HOUR : 0;
+    let best = null;
+    let bestDist = Infinity;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (r.ts >= latestTs) continue;
+      const dist = Math.abs(r.ts - target);
+      if (dist <= tol && dist < bestDist) {
+        best = r;
+        bestDist = dist;
+      }
+      if (r.ts < target - tol) break;
+    }
+    return best;
+  }
+
+  function pctChange(rows, latestTs, offsetHours) {
+    if (!rows.length) return null;
+    const latest = rows[rows.length - 1];
+    if (!latest || latest.ts < latestTs - 2 * HOUR || !Number.isFinite(latest.avg) || !(latest.avg > 0)) {
+      return null;
+    }
+    const prev = findRowAtOffset(rows, latest.ts, offsetHours);
+    if (!prev || !Number.isFinite(prev.avg) || !(prev.avg > 0)) return null;
+    return {
+      pct: (latest.avg / prev.avg - 1) * 100,
+      latest: latest.avg,
+      prev: prev.avg,
+    };
+  }
+
+  function trendLevel(pct, strongThreshold, flatThreshold = 1.5) {
+    if (pct == null || !Number.isFinite(pct)) return { dir: "none", arrows: "", level: 0 };
+    const abs = Math.abs(pct);
+    if (abs < flatThreshold) return { dir: "flat", arrows: "–", level: 0 };
+    const strong = abs >= strongThreshold;
+    if (pct > 0) return { dir: "up", arrows: strong ? "▲▲" : "▲", level: strong ? 2 : 1 };
+    return { dir: "down", arrows: strong ? "▼▼" : "▼", level: strong ? 2 : 1 };
+  }
+
+  /**
+   * Computes short-term trends for the 3 hub currencies (Divine, Chaos, Exalted):
+   * - currencies[key]: median % change across all tracked pairs (market-basket strength)
+   *   so a single crashing currency does not make the other two look falsely green.
+   * - pairs[key]: direct pair % changes (1h, windowHours, 24h) + 24h sparkline.
+   */
+  function computeHubTrends(history, { divineId, chaosId, exaltedId, windowHours = 4 } = {}) {
+    if (!history || !history.pairs || !divineId || !chaosId || !exaltedId) return null;
+    const pairs = history.pairs;
+    const latestTs = history.latest_hour_ts;
+    if (!latestTs) return null;
+
+    const hubs = [
+      { key: "divine", id: divineId },
+      { key: "chaos", id: chaosId },
+      { key: "exalted", id: exaltedId },
+    ];
+    const windows = [1, windowHours, 24];
+
+    const currencies = {};
+    for (const hub of hubs) {
+      const buckets = { 1: [], [windowHours]: [], 24: [] };
+      let upCount = 0;
+      let downCount = 0;
+      let flatCount = 0;
+
+      for (const pairKey of Object.keys(pairs)) {
+        const sep = pairKey.indexOf("|");
+        if (sep < 0) continue;
+        const idA = pairKey.slice(0, sep);
+        const idB = pairKey.slice(sep + 1);
+        if (idA !== hub.id && idB !== hub.id) continue;
+        const otherId = idA === hub.id ? idB : idA;
+        const rows = getDirectedRows(pairs, hub.id, otherId);
+        if (rows.length < 2) continue;
+
+        let mainCh = null;
+        for (const w of windows) {
+          const ch = pctChange(rows, latestTs, w);
+          if (ch) buckets[w].push(ch.pct);
+          if (w === windowHours) mainCh = ch;
+        }
+        if (mainCh) {
+          if (mainCh.pct >= 0.5) upCount += 1;
+          else if (mainCh.pct <= -0.5) downCount += 1;
+          else flatCount += 1;
+        }
+      }
+
+      const medOf = (arr) => (arr.length >= 3 ? median(arr) : null);
+      const pct1h = medOf(buckets[1]);
+      const pctMain = medOf(buckets[windowHours]);
+      const pct24h = medOf(buckets[24]);
+
+      // Direct % changes against the other 2 hub currencies over windowHours
+      const vsHubs = {};
+      for (const other of hubs) {
+        if (other.key === hub.key) continue;
+        const rows = getDirectedRows(pairs, hub.id, other.id);
+        const ch = pctChange(rows, latestTs, windowHours);
+        vsHubs[other.key] = ch ? ch.pct : null;
+      }
+
+      currencies[hub.key] = {
+        id: hub.id,
+        pct1h,
+        pctMain,
+        pct24h,
+        pairCount: buckets[windowHours].length,
+        upCount,
+        downCount,
+        flatCount,
+        vsHubs,
+        trend: trendLevel(pctMain, 4.0, 1.5),
+      };
+    }
+
+    const pairDefs = [
+      { key: "div_chaos", fromId: divineId, toId: chaosId },
+      { key: "div_ex", fromId: divineId, toId: exaltedId },
+      { key: "chaos_ex", fromId: chaosId, toId: exaltedId },
+    ];
+    const pairTrends = {};
+    for (const def of pairDefs) {
+      const rows = getDirectedRows(pairs, def.fromId, def.toId);
+      const ch1 = pctChange(rows, latestTs, 1);
+      const chMain = pctChange(rows, latestTs, windowHours);
+      const ch24 = pctChange(rows, latestTs, 24);
+      const latestRow = rows.length ? rows[rows.length - 1] : null;
+      const freshLatest =
+        latestRow && latestRow.ts >= latestTs - 2 * HOUR && Number.isFinite(latestRow.avg) && latestRow.avg > 0
+          ? latestRow.avg
+          : null;
+      const spark24h = rows
+        .filter((r) => r.ts > latestTs - 24 * HOUR && Number.isFinite(r.avg) && r.avg > 0)
+        .map((r) => r.avg);
+
+      pairTrends[def.key] = {
+        fromId: def.fromId,
+        toId: def.toId,
+        latest: freshLatest,
+        prevMain: chMain ? chMain.prev : null,
+        pct1h: ch1 ? ch1.pct : null,
+        pctMain: chMain ? chMain.pct : null,
+        pct24h: ch24 ? ch24.pct : null,
+        spark24h,
+        trend: trendLevel(chMain ? chMain.pct : null, 4.5, 1.5),
+      };
+    }
+
+    return { windowHours, currencies, pairs: pairTrends };
+  }
+
+  return { checkOrder, checkRoundTrip, checkLoop, computeHubTrends };
 })();
 
 if (typeof module !== "undefined") module.exports = Poe2History;

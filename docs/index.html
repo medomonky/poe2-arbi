@@ -31,27 +31,44 @@
           </div>
         </div>
       </div>
+      <div class="hub-trends" id="hub-trends" aria-label="4-hour currency trends">
+        <button type="button" class="hub-trend-badge" data-trend-pop="curr:divine" aria-label="Divine Orb 4h trend" aria-expanded="false">
+          <img src="icons/currencymodvalues.webp" alt="Div" />
+          <span class="trend-arrows flat" id="hub-trend-div">–</span>
+        </button>
+        <button type="button" class="hub-trend-badge" data-trend-pop="curr:chaos" aria-label="Chaos Orb 4h trend" aria-expanded="false">
+          <img src="icons/currencyrerollrare.webp" alt="Chaos" />
+          <span class="trend-arrows flat" id="hub-trend-chaos">–</span>
+        </button>
+        <button type="button" class="hub-trend-badge" data-trend-pop="curr:exalted" aria-label="Exalted Orb 4h trend" aria-expanded="false">
+          <img src="icons/currencyaddmodtorare.webp" alt="Ex" />
+          <span class="trend-arrows flat" id="hub-trend-ex">–</span>
+        </button>
+      </div>
       <div class="topbar-actions">
         <button id="btn-refresh" class="icon-btn" title="Refresh data" aria-label="Refresh">↻</button>
         <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
       </div>
     </div>
     <div class="ticker-row" id="hub-ticker">
-      <div class="ticker-pill" title="Chaos per 1 Divine">
+      <button type="button" class="ticker-pill" data-trend-pop="pair:div_chaos" aria-label="Chaos per 1 Divine rate and trend" aria-expanded="false">
         <span class="ticker-side"><img src="icons/currencymodvalues.webp" alt="Div" />1</span>
         <span class="ticker-eq">=</span>
         <span class="ticker-side"><strong id="tick-c-div">—</strong><img src="icons/currencyrerollrare.webp" alt="Chaos" /></span>
-      </div>
-      <div class="ticker-pill" title="Exalted per 1 Divine">
+        <span class="trend-arrows flat" id="tick-trend-c-div"></span>
+      </button>
+      <button type="button" class="ticker-pill" data-trend-pop="pair:div_ex" aria-label="Exalted per 1 Divine rate and trend" aria-expanded="false">
         <span class="ticker-side"><img src="icons/currencymodvalues.webp" alt="Div" />1</span>
         <span class="ticker-eq">=</span>
         <span class="ticker-side"><strong id="tick-ex-div">—</strong><img src="icons/currencyaddmodtorare.webp" alt="Ex" /></span>
-      </div>
-      <div class="ticker-pill" title="Exalted per 1 Chaos">
+        <span class="trend-arrows flat" id="tick-trend-ex-div"></span>
+      </button>
+      <button type="button" class="ticker-pill" data-trend-pop="pair:chaos_ex" aria-label="Exalted per 1 Chaos rate and trend" aria-expanded="false">
         <span class="ticker-side"><img src="icons/currencyrerollrare.webp" alt="Chaos" />1</span>
         <span class="ticker-eq">=</span>
         <span class="ticker-side"><strong id="tick-ex-c">—</strong><img src="icons/currencyaddmodtorare.webp" alt="Ex" /></span>
-      </div>
+        <span class="trend-arrows flat" id="tick-trend-ex-c"></span>
+      </button>
     </div>
   </header>
 
@@ -428,6 +445,9 @@
       </div>
     </div>
   </div>
+
+  <!-- TREND POPOVER (hover on PC, tap on phone) -->
+  <div id="trend-popover" class="trend-popover hidden" role="dialog" aria-label="Currency trend details"></div>
 
   <!-- BOTTOM NAVIGATION (MOBILE THUMB-FRIENDLY) -->
   <nav class="bottom-nav" aria-label="Main navigation">

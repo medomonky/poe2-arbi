@@ -32,6 +32,24 @@
   let calcMode = "roundtrip"; // roundtrip | overnight | loop
   let priceHistory = null; // 7 days of hourly prices, shared by all 3 calculators
   let historyStatus = "idle"; // idle | loading | ready | error
+  let hubTrends = null; // 4h trend snapshot for header badges & ticker pills
+
+  const HUB_IDS = {
+    divine: "Metadata/Items/Currency/CurrencyModValues",
+    chaos: "Metadata/Items/Currency/CurrencyRerollRare",
+    exalted: "Metadata/Items/Currency/CurrencyAddModToRare",
+  };
+  const HUB_META = {
+    divine: { name: "Divine Orb", short: "Div", icon: "icons/currencymodvalues.webp" },
+    chaos: { name: "Chaos Orb", short: "Chaos", icon: "icons/currencyrerollrare.webp" },
+    exalted: { name: "Exalted Orb", short: "Ex", icon: "icons/currencyaddmodtorare.webp" },
+  };
+  const PAIR_META = {
+    div_chaos: { from: "divine", to: "chaos", decimals: 2, label: "Chaos per 1 Divine" },
+    div_ex: { from: "divine", to: "exalted", decimals: 1, label: "Exalted per 1 Divine" },
+    chaos_ex: { from: "chaos", to: "exalted", decimals: 2, label: "Exalted per 1 Chaos" },
+  };
+  const trendPopState = { anchorEl: null, key: null, pinned: false, hideTimer: null };
 
   // Single source of truth for the active currency pair across all 3 calculator modes:
   // buyId = "Buying" (left green box), sellId = "Selling" (right amber box).
@@ -230,6 +248,256 @@
     document.getElementById("tick-c-div").textContent = fmtNum(marketData.rates.chaos_per_div, 2);
     document.getElementById("tick-ex-div").textContent = fmtNum(marketData.rates.ex_per_div, 1);
     document.getElementById("tick-ex-c").textContent = fmtNum(marketData.rates.ex_per_chaos, 2);
+    renderHubTrends();
+  }
+
+  function fmtSignedPct(pct) {
+    if (pct == null || !Number.isFinite(pct)) return { text: "—", cls: "flat" };
+    if (Math.abs(pct) < 0.05) return { text: "0.0%", cls: "flat" };
+    const sign = pct > 0 ? "+" : "";
+    const cls = pct >= 1.5 ? "up" : pct <= -1.5 ? "down" : "flat";
+    return { text: `${sign}${pct.toFixed(1)}%`, cls };
+  }
+
+  function trendVerdict(trend) {
+    if (!trend || trend.dir === "none") return { text: "No data", cls: "" };
+    if (trend.dir === "flat") return { text: "– Steady", cls: "" };
+    if (trend.dir === "up") return { text: trend.level === 2 ? "▲▲ Surging" : "▲ Up", cls: "up" };
+    return { text: trend.level === 2 ? "▼▼ Dropping" : "▼ Down", cls: "down" };
+  }
+
+  function applyTrendArrows(el, trend, showFlatDash) {
+    if (!el) return;
+    if (!trend || trend.dir === "none") {
+      el.textContent = showFlatDash ? "–" : "";
+      el.className = "trend-arrows flat";
+      return;
+    }
+    el.textContent = trend.dir === "flat" ? (showFlatDash ? "–" : "") : trend.arrows;
+    el.className = `trend-arrows ${trend.dir}`;
+  }
+
+  function renderHubTrends() {
+    hubTrends =
+      priceHistory && typeof Poe2History !== "undefined" && Poe2History.computeHubTrends
+        ? Poe2History.computeHubTrends(priceHistory, {
+            divineId: HUB_IDS.divine,
+            chaosId: HUB_IDS.chaos,
+            exaltedId: HUB_IDS.exalted,
+            windowHours: 4,
+          })
+        : null;
+
+    const badgeMap = [
+      ["divine", "hub-trend-div"],
+      ["chaos", "hub-trend-chaos"],
+      ["exalted", "hub-trend-ex"],
+    ];
+    for (const [key, id] of badgeMap) {
+      const span = document.getElementById(id);
+      const t = hubTrends?.currencies?.[key]?.trend || null;
+      applyTrendArrows(span, t, true);
+      const btn = span?.closest(".hub-trend-badge");
+      if (btn) {
+        btn.classList.toggle("trend-up-strong", t?.dir === "up" && t?.level === 2);
+        btn.classList.toggle("trend-down-strong", t?.dir === "down" && t?.level === 2);
+      }
+    }
+
+    const pillMap = [
+      ["div_chaos", "tick-trend-c-div"],
+      ["div_ex", "tick-trend-ex-div"],
+      ["chaos_ex", "tick-trend-ex-c"],
+    ];
+    for (const [key, id] of pillMap) {
+      const span = document.getElementById(id);
+      const t = hubTrends?.pairs?.[key]?.trend || null;
+      applyTrendArrows(span, t, false);
+    }
+
+    if (trendPopState.key && trendPopState.anchorEl) {
+      renderTrendPopoverContent(trendPopState.key);
+      positionTrendPopover();
+    }
+  }
+
+  function buildTrendStatsHtml(pct1h, pct4h, pct24h) {
+    const s1 = fmtSignedPct(pct1h);
+    const s4 = fmtSignedPct(pct4h);
+    const s24 = fmtSignedPct(pct24h);
+    return `<div class="tp-stats">
+      <div class="tp-stat"><span class="tp-stat-lbl">1h</span><span class="tp-stat-val ${s1.cls}">${s1.text}</span></div>
+      <div class="tp-stat primary"><span class="tp-stat-lbl">4h</span><span class="tp-stat-val ${s4.cls}">${s4.text}</span></div>
+      <div class="tp-stat"><span class="tp-stat-lbl">24h</span><span class="tp-stat-val ${s24.cls}">${s24.text}</span></div>
+    </div>`;
+  }
+
+  function renderTrendPopoverContent(popKey) {
+    const pop = document.getElementById("trend-popover");
+    if (!pop) return;
+    if (!hubTrends) {
+      const msg = historyStatus === "error" ? "Hourly history unavailable offline." : "Loading 4h history…";
+      pop.innerHTML = `<div class="tp-sub" style="margin:0">${msg}</div>`;
+      return;
+    }
+
+    const [kind, subKey] = popKey.split(":");
+    if (kind === "curr") {
+      const meta = HUB_META[subKey];
+      const data = hubTrends.currencies[subKey];
+      if (!meta || !data) {
+        closeTrendPopover();
+        return;
+      }
+      const v = trendVerdict(data.trend);
+      const vsParts = Object.entries(data.vsHubs || {}).map(([otherKey, pct]) => {
+        const om = HUB_META[otherKey];
+        const f = fmtSignedPct(pct);
+        return `<span>vs ${esc(om.short)}: <strong class="${f.cls}">${f.text}</strong></span>`;
+      });
+      const subText =
+        data.pairCount > 0
+          ? `Median across ${data.pairCount} pairs (${data.upCount} up, ${data.downCount} down in 4h)`
+          : "Not enough recent pairs for a market basket.";
+      pop.innerHTML = `
+        <div class="tp-head">
+          <span class="tp-title"><img src="${meta.icon}" alt="" />${esc(meta.name)}</span>
+          <span class="tp-verdict ${v.cls}">${v.text}</span>
+        </div>
+        <div class="tp-sub">${subText}</div>
+        ${buildTrendStatsHtml(data.pct1h, data.pctMain, data.pct24h)}
+        <div class="tp-pairs">${vsParts.join("")}</div>
+        <div class="tp-foot">4h arrows: ±1.5% = 1 · ±4% = 2 (vs whole market)</div>
+      `;
+      return;
+    }
+
+    if (kind === "pair") {
+      const pm = PAIR_META[subKey];
+      const data = hubTrends.pairs[subKey];
+      if (!pm || !data) {
+        closeTrendPopover();
+        return;
+      }
+      const fromMeta = HUB_META[pm.from];
+      const toMeta = HUB_META[pm.to];
+      const v = trendVerdict(data.trend);
+      const prevStr = data.prevMain != null ? fmtNum(data.prevMain, pm.decimals) : "—";
+      const nowStr = data.latest != null ? fmtNum(data.latest, pm.decimals) : "—";
+      const spark = data.spark24h?.length >= 2 ? renderSparkline(data.spark24h) : "";
+      const cFrom = fmtSignedPct(hubTrends.currencies[pm.from]?.pctMain);
+      const cTo = fmtSignedPct(hubTrends.currencies[pm.to]?.pctMain);
+
+      pop.innerHTML = `
+        <div class="tp-head">
+          <span class="tp-title"><img src="${fromMeta.icon}" alt="" />1 ${esc(fromMeta.short)} → ${esc(toMeta.short)}<img src="${toMeta.icon}" alt="" /></span>
+          <span class="tp-verdict ${v.cls}">${v.text}</span>
+        </div>
+        <div class="tp-rate-row">
+          <span>4h ago: <strong>${prevStr}</strong> → Latest hr: <strong>${nowStr}</strong></span>
+          ${spark}
+        </div>
+        ${buildTrendStatsHtml(data.pct1h, data.pctMain, data.pct24h)}
+        <div class="tp-pairs">
+          <span>4h market: ${esc(fromMeta.short)} <strong class="${cFrom.cls}">${cFrom.text}</strong></span>
+          <span>${esc(toMeta.short)} <strong class="${cTo.cls}">${cTo.text}</strong></span>
+        </div>
+        <div class="tp-foot">4h arrows: ±1.5% = 1 · ±4.5% = 2 (pair rate)</div>
+      `;
+    }
+  }
+
+  function positionTrendPopover() {
+    const pop = document.getElementById("trend-popover");
+    const anchor = trendPopState.anchorEl;
+    if (!pop || !anchor || pop.classList.contains("hidden")) return;
+    const rect = anchor.getBoundingClientRect();
+    const popW = pop.offsetWidth || 296;
+    const margin = 10;
+    const left = Math.max(margin, Math.min(window.innerWidth - popW - margin, rect.left + rect.width / 2 - popW / 2));
+    const top = Math.min(window.innerHeight - (pop.offsetHeight || 160) - margin, rect.bottom + 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(Math.max(margin, top))}px`;
+  }
+
+  function openTrendPopover(anchorEl, popKey, pinned) {
+    clearTimeout(trendPopState.hideTimer);
+    if (trendPopState.anchorEl && trendPopState.anchorEl !== anchorEl) {
+      trendPopState.anchorEl.classList.remove("pop-open");
+      trendPopState.anchorEl.setAttribute("aria-expanded", "false");
+    }
+    trendPopState.anchorEl = anchorEl;
+    trendPopState.key = popKey;
+    trendPopState.pinned = pinned;
+    anchorEl.classList.add("pop-open");
+    anchorEl.setAttribute("aria-expanded", "true");
+    renderTrendPopoverContent(popKey);
+    const pop = document.getElementById("trend-popover");
+    pop.classList.remove("hidden");
+    positionTrendPopover();
+  }
+
+  function closeTrendPopover() {
+    clearTimeout(trendPopState.hideTimer);
+    if (trendPopState.anchorEl) {
+      trendPopState.anchorEl.classList.remove("pop-open");
+      trendPopState.anchorEl.setAttribute("aria-expanded", "false");
+    }
+    trendPopState.anchorEl = null;
+    trendPopState.key = null;
+    trendPopState.pinned = false;
+    document.getElementById("trend-popover")?.classList.add("hidden");
+  }
+
+  function wireHubTrendPopovers() {
+    const pop = document.getElementById("trend-popover");
+    if (!pop) return;
+    const scheduleClose = () => {
+      clearTimeout(trendPopState.hideTimer);
+      trendPopState.hideTimer = setTimeout(() => {
+        if (!trendPopState.pinned) closeTrendPopover();
+      }, 140);
+    };
+
+    document.querySelectorAll("[data-trend-pop]").forEach((btn) => {
+      const popKey = btn.getAttribute("data-trend-pop");
+      btn.addEventListener("pointerenter", (e) => {
+        if (e.pointerType !== "mouse") return;
+        clearTimeout(trendPopState.hideTimer);
+        if (!trendPopState.pinned) openTrendPopover(btn, popKey, false);
+      });
+      btn.addEventListener("pointerleave", (e) => {
+        if (e.pointerType !== "mouse") return;
+        if (!trendPopState.pinned) scheduleClose();
+      });
+      btn.addEventListener("click", () => {
+        if (trendPopState.anchorEl === btn && trendPopState.pinned) {
+          closeTrendPopover();
+        } else {
+          openTrendPopover(btn, popKey, true);
+        }
+      });
+    });
+
+    pop.addEventListener("pointerenter", (e) => {
+      if (e.pointerType === "mouse") clearTimeout(trendPopState.hideTimer);
+    });
+    pop.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse" && !trendPopState.pinned) scheduleClose();
+    });
+    document.addEventListener("pointerdown", (e) => {
+      if (!trendPopState.anchorEl) return;
+      if (pop.contains(e.target) || e.target.closest("[data-trend-pop]")) return;
+      closeTrendPopover();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && trendPopState.anchorEl) {
+        const anchor = trendPopState.anchorEl;
+        closeTrendPopover();
+        anchor.focus();
+      }
+    });
+    window.addEventListener("resize", positionTrendPopover);
   }
 
   // =========================================================================
@@ -911,6 +1179,7 @@
     } catch {
       historyStatus = priceHistory ? "ready" : "error";
     }
+    renderHubTrends();
     recalcRoundTrip();
     recalcOvernight();
     recalcLoop();
@@ -2065,6 +2334,7 @@
       b.addEventListener("click", () => setCalcMode(b.getAttribute("data-calc-mode")));
     });
 
+    wireHubTrendPopovers();
     wireRoundTrip();
     wireOvernight();
     wireLoop();

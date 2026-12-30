@@ -179,6 +179,91 @@ class TestHistoryJs(unittest.TestCase):
         self.assertEqual(realistic["both"]["avgPct"], 0)
         self.assertEqual(impossible["both"]["touchPct"], 0)
 
+    def test_hub_trends_basket_isolates_single_currency_drop(self):
+        # Simulate Divine dropping -10% against everything over 4h, while Chaos, Ex, and 5
+        # basket currencies (m1..m5) stay completely flat against each other.
+        # Basket median must show Divine ~ -10% (▼▼), Chaos ~ 0% (flat), Ex ~ 0% (flat).
+        base_ts = 1000 * 3600
+        div, ch, ex = "div", "ch", "ex"
+        others = ["m1", "m2", "m3", "m4", "m5"]
+        pairs = {}
+
+        def add_pair(a, b, r_start, r_end):
+            inv = a > b
+            key = f"{b}|{a}" if inv else f"{a}|{b}"
+            rows = []
+            for h in range(25):
+                frac = 0.0 if h < 20 else (h - 20) / 4.0
+                rate = r_start + (r_end - r_start) * frac
+                val = (1.0 / rate) if inv else rate
+                rows.append([base_ts + h * 3600, val, val * 0.99, val * 1.01, 100, 100, 0, 0, 0, 0])
+            pairs[key] = rows
+
+        # Divine drops 10% vs Chaos, Ex, and all 5 basket items
+        add_pair(div, ch, 20.0, 18.0)
+        add_pair(div, ex, 400.0, 360.0)
+        for m in others:
+            add_pair(div, m, 10.0, 9.0)
+            add_pair(ch, m, 0.5, 0.5)
+            add_pair(ex, m, 0.025, 0.025)
+        add_pair(ch, ex, 20.0, 20.0)
+
+        history = {"latest_hour_ts": base_ts + 24 * 3600, "pairs": pairs}
+        script = (
+            f"const H=require({json.dumps(str(ROOT / 'docs' / 'history.js'))});"
+            "const h=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+            "console.log(JSON.stringify(H.computeHubTrends(h,{divineId:'div',chaosId:'ch',exaltedId:'ex',windowHours:4})))"
+        )
+        out = subprocess.run(
+            ["node", "-e", script], input=json.dumps(history),
+            capture_output=True, text=True, check=True,
+        )
+        res = json.loads(out.stdout)
+        self.assertAlmostEqual(res["currencies"]["divine"]["pctMain"], -10.0, places=2)
+        self.assertEqual(res["currencies"]["divine"]["trend"]["arrows"], "▼▼")
+        self.assertAlmostEqual(res["currencies"]["chaos"]["pctMain"], 0.0, places=2)
+        self.assertEqual(res["currencies"]["chaos"]["trend"]["dir"], "flat")
+        self.assertAlmostEqual(res["currencies"]["exalted"]["pctMain"], 0.0, places=2)
+        self.assertEqual(res["currencies"]["exalted"]["trend"]["dir"], "flat")
+        self.assertAlmostEqual(res["pairs"]["div_chaos"]["pctMain"], -10.0, places=2)
+        self.assertEqual(res["pairs"]["div_chaos"]["trend"]["arrows"], "▼▼")
+        self.assertAlmostEqual(res["pairs"]["chaos_ex"]["pctMain"], 0.0, places=2)
+        self.assertEqual(res["pairs"]["chaos_ex"]["trend"]["dir"], "flat")
+
+    def test_hub_trends_handles_zero_price_stale_and_sparse_basket(self):
+        # Inverted key ("ch|div" when querying div->ch) with raw 0 price must not turn into -100%;
+        # stale pairs (>2h old) must be ignored; <3 basket pairs must yield null pctMain.
+        base_ts = 1000 * 3600
+        now_ts = base_ts + 24 * 3600
+        pairs = {
+            # Inverted key ch|div with a bad 0 raw price at 4h ago
+            "ch|div": [
+                [now_ts - 4 * 3600, 0.0, 0.0, 0.0, 100, 100, 0, 0, 0, 0],
+                [now_ts, 0.05, 0.04, 0.06, 100, 100, 0, 0, 0, 0],
+            ],
+            # Stale pair (5h old latest row)
+            "div|ex": [
+                [now_ts - 9 * 3600, 300.0, 290.0, 310.0, 100, 100, 0, 0, 0, 0],
+                [now_ts - 5 * 3600, 400.0, 390.0, 410.0, 100, 100, 0, 0, 0, 0],
+            ],
+        }
+        history = {"latest_hour_ts": now_ts, "pairs": pairs}
+        script = (
+            f"const H=require({json.dumps(str(ROOT / 'docs' / 'history.js'))});"
+            "const h=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+            "console.log(JSON.stringify(H.computeHubTrends(h,{divineId:'div',chaosId:'ch',exaltedId:'ex',windowHours:4})))"
+        )
+        out = subprocess.run(
+            ["node", "-e", script], input=json.dumps(history),
+            capture_output=True, text=True, check=True,
+        )
+        res = json.loads(out.stdout)
+        self.assertIsNone(res["pairs"]["div_chaos"]["pctMain"])
+        self.assertIsNone(res["pairs"]["div_ex"]["latest"])
+        self.assertIsNone(res["pairs"]["div_ex"]["pctMain"])
+        self.assertIsNone(res["currencies"]["divine"]["pctMain"])
+        self.assertEqual(res["currencies"]["divine"]["trend"]["dir"], "none")
+
 
 if __name__ == "__main__":
     unittest.main()
