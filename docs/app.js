@@ -1170,14 +1170,13 @@
             </div>
           </div>
           <div class="metrics">
-            <div class="metric">
-              <span class="metric-lbl">Both Prices Hit (4h blocks)</span>
-              <span class="metric-val">${item.hits} / ${item.total_windows} blocks</span>
-              ${renderHitStrip(item.hit_strip, item.recent_hit_pct)}
-            </div>
-            <div class="metric">
+            <div class="metric metric-wide metric-row">
               <span class="metric-lbl">Gross Profit per Flip</span>
               <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.profit_div)} (${item.target_spread_pct}%)</span>
+            </div>
+            <div class="metric metric-wide">
+              <span class="metric-lbl">Both Prices Hit (4h blocks)</span>
+              ${renderHitStrip(item.hit_strip, item.recent_hit_pct, 4, marketData.latest_hour_ts, `${item.hits} / ${item.total_windows} blocks`)}
             </div>
             ${goldBlocks}
           </div>
@@ -1219,14 +1218,13 @@
           </div>
         </div>
         <div class="metrics">
-          <div class="metric">
-            <span class="metric-lbl">Price Hits (8h blocks)</span>
-            <span class="metric-val">${item.hits} / ${item.total_windows} blocks</span>
-            ${renderHitStrip(item.hit_strip, item.recent_hit_pct)}
-          </div>
-          <div class="metric">
+          <div class="metric metric-wide metric-row">
             <span class="metric-lbl">Upside If Filled</span>
             <span class="metric-val pos">+${fmtProfitInDisplayUnit(item.upside_div)}</span>
+          </div>
+          <div class="metric metric-wide">
+            <span class="metric-lbl">Price Hits (8h blocks)</span>
+            ${renderHitStrip(item.hit_strip, item.recent_hit_pct, 8, marketData.latest_hour_ts, `${item.hits} / ${item.total_windows} blocks`)}
           </div>
           ${goldBlocks}
         </div>
@@ -1889,7 +1887,7 @@
           <strong class="${bCls}">${fmtProbRange(b)}</strong>
         </div>
         <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days)</div>
-        ${renderHitStrip(b.strip, b.touchPct)}
+        ${renderHitStrip(b.strip, b.touchPct, 8, priceHistory.latest_hour_ts)}
         <div class="hit-note">Range runs from average prices to spikes. Recent blocks count more.</div>
         <div class="rt-prob-legs">
           <div class="loop-prob-leg">
@@ -2212,16 +2210,44 @@
    * One square per block, oldest on the left. Green: the hourly average got there.
    * Orange: only a spike did. The note says when old hits are carrying the count.
    */
-  function renderHitStrip(strip, recentPct) {
+  /**
+   * Timeline of blocks, oldest to newest, with a line at every local midnight.
+   * strip: 2 = hourly average got there, 1 = only a spike, 0 = no, - = no trades.
+   */
+  function renderHitStrip(strip, recentPct, blockHours, latestTs, countText = "Past week") {
     if (!strip) return "";
-    const cells = [...strip].map((v) => `<i class="hs-${v}"></i>`).join("");
-    const plainPct = ([...strip].filter((v) => v !== "0").length / strip.length) * 100;
+    const cells = [...strip].map((v) => `<i class="hs-${v === "-" ? "none" : v}"></i>`).join("");
+    const known = [...strip].filter((v) => v !== "-");
+    const plainPct = (known.filter((v) => v !== "0").length / known.length) * 100;
     const diff = recentPct - plainPct;
     const note = diff <= -12 ? " · fading" : diff >= 12 ? " · picking up" : "";
     const cls = diff <= -12 ? "down" : diff >= 12 ? "up" : "";
     return `
-      <div class="hit-strip" role="img" aria-label="Hits per block, oldest to newest: ${Math.round(recentPct)}% when recent blocks count more${note}">${cells}</div>
-      <div class="hit-strip-ends"><span>7d ago</span><span class="${cls}">${Math.round(recentPct)}% lately${note}</span><span>now</span></div>`;
+      <div class="hit-head"><span class="metric-val">${countText}</span><span class="${cls}">${Math.round(recentPct)}% lately${note}</span></div>
+      <div class="hit-timeline">
+        <div class="hit-strip" role="img" aria-label="Hits per block, oldest to newest: ${Math.round(recentPct)}% when recent blocks count more${note}">${cells}</div>
+        ${renderDayMarkers(strip.length * blockHours * 3600, (latestTs + 3600) * 1000)}
+      </div>`;
+  }
+
+  /** Weekday names under the timeline, each starting at that day's local midnight. */
+  function renderDayMarkers(spanSec, endMs) {
+    if (!Number.isFinite(endMs)) return "";
+    const startMs = endMs - spanSec * 1000;
+    const pct = (ms) => ((ms - startMs) / (endMs - startMs)) * 100;
+    const day = new Date(startMs);
+    day.setHours(0, 0, 0, 0);
+    let html = "";
+    while (day.getTime() < endMs) {
+      const from = Math.max(startMs, day.getTime());
+      const isMidnight = day.getTime() > startMs;
+      const name = day.toLocaleDateString("en-GB", { weekday: "short" });
+      day.setDate(day.getDate() + 1);
+      const to = Math.min(endMs, day.getTime());
+      const label = to - from >= 10 * 3600 * 1000 ? name : ""; // too narrow for a name otherwise
+      html += `<span class="hit-day${isMidnight ? " tick" : ""}" style="left:${pct(from).toFixed(2)}%;width:${(pct(to) - pct(from)).toFixed(2)}%">${label}</span>`;
+    }
+    return `<div class="hit-days" aria-hidden="true">${html}</div>`;
   }
 
   function renderHitHistory(check) {
@@ -2258,7 +2284,7 @@
       <div class="hit-box">
         <div class="hit-row"><span>A trade reached your price</span><strong class="${cls}">${touched} / ${total}</strong></div>
         <div class="hit-row"><span>Hourly average reached it</span><strong class="${cls}">${avgReached} / ${total}</strong></div>
-        ${renderHitStrip(strip, touchPct)}
+        ${renderHitStrip(strip, touchPct, 8, priceHistory.latest_hour_ts)}
         <div class="hit-verdict">${verdict}</div>
         <div class="hit-note">One square per 8 hours. Green: the average got there. Orange: only a spike did. Recent blocks count more.</div>
       </div>`;
@@ -2673,7 +2699,7 @@
           <strong class="${tCls}">${fmtProbRange(t)}</strong>
         </div>
         <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days)</div>
-        ${renderHitStrip(t.strip, t.touchPct)}
+        ${renderHitStrip(t.strip, t.touchPct, 8, priceHistory.latest_hour_ts)}
         <div class="hit-note">Range runs from average prices to spikes. Recent blocks count more.</div>
         <div class="loop-prob-legs">${legCells}</div>
         <div class="hit-verdict">${verdict}</div>

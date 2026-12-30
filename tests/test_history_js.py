@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.scoring import normalize_market_row, score_all_modes
+from scripts.scoring import _partition_windows, normalize_market_row, score_all_modes, summarize_blocks
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js not installed")
@@ -98,6 +98,17 @@ class TestHistoryJs(unittest.TestCase):
         self.assertGreater(new["touchPct"], 70)
         self.assertLess(old["touchPct"], 26)
         self.assertGreater(new["lowerBound"], old["lowerBound"] * 3)
+
+    def test_quiet_blocks_leave_a_gap_in_the_timeline(self):
+        # No trades at all in the 3rd and 4th newest blocks, and none in the newest one.
+        quiet = {167 - h for h in (*range(0, 8), *range(16, 32))}
+        rows = [[1000 * 3600 + h * 3600, 100.0, 80.0, 101.0, 50, 5000, 0, 0, 0, 0] for h in range(168) if h not in quiet]
+        latest = 1167 * 3600
+        [r] = self.check({"latest_hour_ts": latest, "pairs": {"a|b": rows}}, [
+            {"baseId": "a", "quoteId": "b", "baseQty": 1, "quoteQty": 85, "minVolume": 1, "direction": "buy_dip"}])
+        self.assertEqual((r["total"], r["strip"]), (17, "1" * 16 + "--1-"))
+        blocks = [(w[-1][0], True, False) for w in _partition_windows(rows, 8, latest)]
+        self.assertEqual(summarize_blocks(blocks, latest, 8)["strip"], r["strip"])
 
     def test_tiny_order_is_judged_at_its_real_price(self):
         # 1 b for 3 a when 1 b is worth ~8.2 a: a terrible price, so not a "6% dip".

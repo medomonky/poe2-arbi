@@ -40,7 +40,7 @@ const Poe2History = (() => {
     const blocks = [];
     return {
       add(lastTs, touched, avg) {
-        blocks.push({ w: 0.5 ** (Math.max(0, latestTs - lastTs) / HOUR / HALF_LIFE_HOURS), touched, avg });
+        blocks.push({ age: Math.floor((latestTs - lastTs) / (WINDOW_HOURS * HOUR)), w: 0.5 ** (Math.max(0, latestTs - lastTs) / HOUR / HALF_LIFE_HOURS), touched, avg });
       },
       result() {
         const sum = (f) => blocks.reduce((acc, b) => acc + f(b), 0);
@@ -49,13 +49,17 @@ const Poe2History = (() => {
         const nEff = totalW > 0 ? (totalW * totalW) / sum((b) => b.w * b.w) : 0;
         const touchShare = share("touched");
         const avgShare = share("avg");
+        // One character per block back to now; "-" marks a block without trades, so position = time.
+        const byAge = new Map(blocks.map((b) => [b.age, b.avg ? "2" : b.touched ? "1" : "0"]));
+        let strip = "";
+        for (let age = Math.max(-1, ...byAge.keys()); age >= 0; age--) strip += byAge.get(age) || "-";
         return {
           touched: blocks.filter((b) => b.touched).length,
           avgReached: blocks.filter((b) => b.avg).length,
           total: blocks.length,
           touchPct: Math.round(touchShare * 100),
           avgPct: Math.round(avgShare * 100),
-          strip: blocks.map((b) => (b.avg ? 2 : b.touched ? 1 : 0)).join(""),
+          strip,
           lowerBound: wilsonLowerBound(touchShare * nEff, nEff),
           avgLowerBound: wilsonLowerBound(avgShare * nEff, nEff),
         };

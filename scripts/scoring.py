@@ -129,18 +129,25 @@ def orient_rows(rows: list[list[float | int]], invert: bool) -> list[list[float 
 HIT_HALF_LIFE_HOURS = 48.0
 
 
-def summarize_blocks(blocks: list[tuple[int, bool, bool]], latest_ts: int) -> dict[str, Any]:
+def summarize_blocks(
+    blocks: list[tuple[int, bool, bool]], latest_ts: int, window_hours: int
+) -> dict[str, Any]:
     """
     Turn (last_hour_ts, touched, average_reached) per block, oldest first, into hit stats:
       hits        plain count of touched blocks
-      strip       one character per block: 2 = hourly average got there, 1 = only a spike, 0 = no
+      strip       one character per block: 2 = hourly average got there, 1 = only a spike, 0 = no,
+                  - = no trades in that block (not counted, but keeps the timeline true to time)
       recent_pct  share of touched blocks with recent ones weighing more
       p_lb        conservative version of recent_pct (Wilson bound on the effective sample size)
     """
     weights = [0.5 ** (max(0, latest_ts - ts) / 3600.0 / HIT_HALF_LIFE_HOURS) for ts, _, _ in blocks]
     total_w = sum(weights)
     hits = sum(1 for _, touched, _ in blocks if touched)
-    strip = "".join("2" if avg else "1" if touched else "0" for _, touched, avg in blocks)
+    by_age = {
+        (latest_ts - ts) // (window_hours * 3600): "2" if avg else "1" if touched else "0"
+        for ts, touched, avg in blocks
+    }
+    strip = "".join(by_age.get(age, "-") for age in range(max(by_age, default=-1), -1, -1))
     if total_w <= 0:
         return {"hits": hits, "strip": strip, "recent_pct": 0.0, "p_lb": 0.0}
     share = sum(w for w, (_, touched, _) in zip(weights, blocks) if touched) / total_w
@@ -582,7 +589,7 @@ def score_all_modes(
                     avg_s = any(r[IDX_VWAP] >= tgt_sell and r[IDX_VOL_A] >= min_fill_base for r in w)
                     blocks.append((w[-1][IDX_TS], hit_b and hit_s, avg_b and avg_s))
 
-                stats = summarize_blocks(blocks, latest_ts)
+                stats = summarize_blocks(blocks, latest_ts, 4)
                 both_hits = stats["hits"]
                 if valid_w < 6 or both_hits < 2:
                     continue
@@ -681,7 +688,7 @@ def score_all_modes(
                             avg = any(r[IDX_VWAP] >= tgt and r[IDX_VOL_A] >= min_fill_base for r in w)
                         blocks.append((w[-1][IDX_TS], hit, avg))
 
-                    stats = summarize_blocks(blocks, latest_ts)
+                    stats = summarize_blocks(blocks, latest_ts, 8)
                     hits = stats["hits"]
                     if valid_w < 4 or hits < 2:
                         continue
