@@ -2049,13 +2049,13 @@
     const bCls = probClass(b);
     let verdict;
     if (b.touched === 0) {
-      verdict = "Both prices never lined up in the same 8h block this week. Spread may be too wide.";
+      verdict = "Both prices never lined up in the same 4h block this week. Spread may be too wide.";
     } else if (b.avgReached === 0) {
       verdict = "Only filled when spikes reached both sides; hourly averages never did. Expect patience.";
     } else if (b.avgPct < 25) {
       verdict = "Both sides reached average prices a few times this week. Realistic with passive waiting.";
     } else {
-      verdict = "Both sides reached average prices regularly across 8-hour blocks this week.";
+      verdict = "Both sides reached average prices regularly across 4-hour blocks this week.";
     }
     const countsStr =
       b.avgReached === b.touched
@@ -2065,11 +2065,11 @@
     return `
       <div class="hit-box">
         <div class="hit-row">
-          <span>Both orders fill (8h block)</span>
+          <span>Both orders fill (4h block)</span>
           <strong class="${bCls}">${fmtProbRange(b)}</strong>
         </div>
-        <div class="hit-note">${countsStr}${sampleNote} (8h blocks, 7 days)</div>
-        ${renderHitStrip(b.strip, b.touchPct, 8, priceHistory.latest_hour_ts)}
+        <div class="hit-note">${countsStr}${sampleNote} (4h blocks, 7 days)</div>
+        ${renderHitStrip(b.strip, b.touchPct, 4, priceHistory.latest_hour_ts)}
         <div class="hit-note">Range runs from average prices to spikes. Recent blocks count more.</div>
         <div class="rt-prob-legs">
           <div class="loop-prob-leg">

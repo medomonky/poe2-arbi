@@ -1,6 +1,6 @@
 /**
- * Price-history checks for the Overnight calculator.
- * Mirrors the overnight mode in scripts/scoring.py (8h blocks, rolling 24h median) so any
+ * Price-history checks for the calculators.
+ * The Overnight check mirrors the overnight mode in scripts/scoring.py (8h blocks, rolling 24h median) so any
  * price typed into the calculator is judged the same way as the Overnight cards.
  */
 const Poe2History = (() => {
@@ -8,7 +8,10 @@ const Poe2History = (() => {
 
   // Row layout in history.json: [ts, vwap, p_min, p_max, vol_a, vol_b, ...]
   const HOUR = 3600;
-  const WINDOW_HOURS = 8;
+  // Block length per calculator, same as the Scout cards: Passive counts 4h blocks, Overnight 8h.
+  const OVERNIGHT_BLOCK_HOURS = 8;
+  const ROUND_TRIP_BLOCK_HOURS = 4;
+  const LOOP_BLOCK_HOURS = 8;
   // A price block loses half its weight every 48h, so recent hits count most.
   // Keep in sync with HIT_HALF_LIFE_HOURS in scripts/scoring.py.
   const HALF_LIFE_HOURS = 48;
@@ -36,11 +39,11 @@ const Poe2History = (() => {
    *   strip                         per block: 2 = hourly average got there, 1 = only a spike, 0 = no
    *   lowerBound / avgLowerBound    conservative versions, on the effective sample size
    */
-  function createTally(latestTs) {
+  function createTally(latestTs, blockHours) {
     const blocks = [];
     return {
       add(lastTs, touched, avg) {
-        blocks.push({ age: Math.floor((latestTs - lastTs) / (WINDOW_HOURS * HOUR)), w: 0.5 ** (Math.max(0, latestTs - lastTs) / HOUR / HALF_LIFE_HOURS), touched, avg });
+        blocks.push({ age: Math.floor((latestTs - lastTs) / (blockHours * HOUR)), w: 0.5 ** (Math.max(0, latestTs - lastTs) / HOUR / HALF_LIFE_HOURS), touched, avg });
       },
       result() {
         const sum = (f) => blocks.reduce((acc, b) => acc + f(b), 0);
@@ -88,24 +91,24 @@ const Poe2History = (() => {
     return prior.length ? median(prior.map((r) => r.avg)) : null;
   }
 
-  /** Row indexes per 8h block, oldest first. Counted back from latestTs so the newest block is complete. */
-  function getBlocks(rows, latestTs) {
+  /** Row indexes per block, oldest first. Counted back from latestTs so the newest block is complete. */
+  function getBlocks(rows, latestTs, blockHours) {
     const start = rows[0].ts + Math.min(12, Math.max(3, Math.floor(rows.length / 6))) * HOUR;
     const blocks = new Map();
     rows.forEach((r, idx) => {
       if (r.ts < start) return;
-      const id = Math.floor((latestTs - r.ts) / (WINDOW_HOURS * HOUR));
+      const id = Math.floor((latestTs - r.ts) / (blockHours * HOUR));
       if (!blocks.has(id)) blocks.set(id, []);
       blocks.get(id).push(idx);
     });
     return [...blocks.keys()].sort((a, b) => b - a).map((id) => blocks.get(id));
   }
 
-  /** Start and end of each 8h block between firstTs and lastTs, oldest first, counted back from lastTs. */
-  function blockSpans(firstTs, lastTs) {
+  /** Start and end of each block between firstTs and lastTs, oldest first, counted back from lastTs. */
+  function blockSpans(firstTs, lastTs, blockHours) {
     const spans = [];
-    for (let end = lastTs + HOUR; end > firstTs; end -= WINDOW_HOURS * HOUR) {
-      spans.unshift({ bStart: Math.max(firstTs, end - WINDOW_HOURS * HOUR), bEnd: end });
+    for (let end = lastTs + HOUR; end > firstTs; end -= blockHours * HOUR) {
+      spans.unshift({ bStart: Math.max(firstTs, end - blockHours * HOUR), bEnd: end });
     }
     return spans;
   }
@@ -140,8 +143,8 @@ const Poe2History = (() => {
       if (step) dev = step;
     }
 
-    const tally = createTally(history.latest_hour_ts);
-    for (const block of getBlocks(rows, history.latest_hour_ts)) {
+    const tally = createTally(history.latest_hour_ts, OVERNIGHT_BLOCK_HOURS);
+    for (const block of getBlocks(rows, history.latest_hour_ts, OVERNIGHT_BLOCK_HOURS)) {
       const anchor = priorMedian(rows, block[0]);
       if (!anchor) continue;
       const target = anchor * (1 + sign * dev);
@@ -220,10 +223,10 @@ const Poe2History = (() => {
     const startTs = minTs + warmupHrs * HOUR;
 
     const latestTs = history.latest_hour_ts;
-    const legTallies = [0, 1, 2].map(() => createTally(latestTs));
-    const loopTally = createTally(latestTs);
+    const legTallies = [0, 1, 2].map(() => createTally(latestTs, LOOP_BLOCK_HOURS));
+    const loopTally = createTally(latestTs, LOOP_BLOCK_HOURS);
 
-    for (const { bStart, bEnd } of blockSpans(startTs, maxTs)) {
+    for (const { bStart, bEnd } of blockSpans(startTs, maxTs, LOOP_BLOCK_HOURS)) {
 
       // Freeze all 3 anchors strictly before the block starts (no look-ahead)
       const anchors = legData.map((d) => priorMedianBefore(d.rows, bStart));
@@ -285,10 +288,10 @@ const Poe2History = (() => {
   }
 
   /**
-   * Evaluate fill probability for a 2-leg Round-Trip flip across aligned 8h blocks:
+   * Evaluate fill probability for a 2-leg Round-Trip flip across aligned 4h blocks:
    *   Leg 1 (buy low):  give payQty of sellId -> want buyQty of buyId
    *   Leg 2 (sell back): give buyQty of buyId -> want receiveQty of sellId
-   * Counts blocks where Leg 1 hit, Leg 2 hit, and BOTH hit in the same 8h block.
+   * Counts blocks where Leg 1 hit, Leg 2 hit, and BOTH hit in the same 4h block.
    */
   function checkRoundTrip(history, { buyId, sellId, buyQty, payQty, receiveQty }) {
     if (!history || !buyId || !sellId || buyId === sellId) return null;
@@ -319,9 +322,9 @@ const Poe2History = (() => {
     const warmupHrs = Math.min(12, Math.max(3, Math.floor(totalSpanHrs / 6)));
     const startTs = minTs + warmupHrs * HOUR;
 
-    const [buyTally, sellTally, bothTally] = [0, 1, 2].map(() => createTally(history.latest_hour_ts));
+    const [buyTally, sellTally, bothTally] = [0, 1, 2].map(() => createTally(history.latest_hour_ts, ROUND_TRIP_BLOCK_HOURS));
 
-    for (const { bStart, bEnd } of blockSpans(startTs, maxTs)) {
+    for (const { bStart, bEnd } of blockSpans(startTs, maxTs, ROUND_TRIP_BLOCK_HOURS)) {
       const a1 = priorMedianBefore(leg1Rows, bStart);
       const a2 = priorMedianBefore(leg2Rows, bStart);
       if (!(a1 > 0 && a2 > 0)) continue;

@@ -206,6 +206,8 @@ class TestHistoryJs(unittest.TestCase):
         self.assertEqual(realistic["sell"]["touchPct"], 100)
         self.assertEqual(realistic["both"]["touchPct"], 100)
         self.assertEqual(realistic["both"]["avgPct"], 0)
+        # 4-hour blocks like the Passive cards: 88 hours after the 12h warm-up
+        self.assertEqual((realistic["both"]["total"], realistic["both"]["strip"]), (22, "1" * 22))
         self.assertEqual(impossible["both"]["touchPct"], 0)
 
     def test_hub_trends_basket_isolates_single_currency_drop(self):
