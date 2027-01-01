@@ -1558,6 +1558,21 @@ input:focus, select:focus {
   margin-bottom: 12px;
 }
 
+/* Arrows between the two boxes, with the ratio above them like in the game */
+.swap-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 52px;
+}
+
+.ratio-tag {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .ov-box {
   padding: 8px;
   border: 1px solid var(--border);
@@ -1683,24 +1698,6 @@ input:focus, select:focus {
     height: 16px;
   }
 }
-
-.ratio-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  font-size: 13.5px;
-}
-
-.ratio-row input { width: 92px; }
-
-.ratio-lock { margin-left: auto; }
-.ratio-lock.active { color: var(--gold); }
-
-.ratio-note { margin-bottom: 10px; }
-.loop-step .ratio-note { margin-bottom: 0; }
-.ratio-note:empty { margin-top: 0; }
 
 .rt-guess { margin: 0 0 10px; }
 
